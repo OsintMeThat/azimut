@@ -3,12 +3,14 @@
    * When a tie holds, kept as the case's one date: since a day, until one when nobody knows
    * since when, some time in a month or a year.
    *
-   * Saved as the field is left; what cannot be read stays typed with its reason. Under it, what
-   * the tie will read as.
+   * Saved as the field is left; what cannot be read stays typed with its reason, and a form is told
+   * so rather than left with the last date that could. Under it, what the tie will read as.
    */
   import DateField from '../../../components/DateField.svelte';
   import { dateText, isCoarse } from '../../../lib/wall/cardFacts.js';
   import { validateTemporalValue } from '../../../lib/timeline.js';
+  import { inTurn } from '../../../lib/wall/inTurn.js';
+  import { untrack } from 'svelte';
 
   let {
     /** The stored date: '', one day, or `A/B`. */
@@ -23,8 +25,13 @@
     placeholder = '',
     /** `(when, { ends })`, once the field is left. */
     onsave = undefined,
-    /** The same at each change that can be read, for a form with its own button. */
+    /**
+     * The same at each change, for a form with its own button, which files nothing while `unread`
+     * is there: what was typed and cannot be read, `when` being null.
+     */
     onchange = undefined,
+    /** That `unread`, given back as the field opens again. */
+    typed = null,
   } = $props();
 
   const WAYS = $derived({
@@ -32,11 +39,12 @@
     day: [{ id: 'on', label: 'On' }, { id: 'in', label: 'Some time in' }],
   }[mode]);
   const parts = $derived(String(value ?? '').split('/'));
-  let way = $state(null);
-  let start = $state(null);
-  let end = $state(null);
+  let way = $state(untrack(() => typed?.way ?? null));
+  let start = $state(untrack(() => typed?.start ?? null));
+  let end = $state(untrack(() => typed?.end ?? null));
   let ending = $state(false);
   let error = $state('');
+  let node = $state();
   const stored = $derived(ends ? 'until' : !parts[1] && isCoarse(parts[0]) ? 'in' : mode === 'span' ? 'since' : 'on');
   const now = $derived(way ?? stored);
   const from = $derived(start ?? parts[0] ?? '');
@@ -48,11 +56,36 @@
   const changed = $derived(next !== (value ?? '') || stops !== Boolean(ends && value));
   const reading = $derived(mode !== 'bare' && (touched || onchange) && reads?.valid && next ? [said, dateText(next, { ends: stops, once: mode === 'day' })].filter(Boolean).join(', ') : '');
 
+  const heldAs = (when, stopped) => `${when ?? ''} ${Boolean(stopped)}`;
+  /** The date this field last knew it holds, its own included. */
+  let known = untrack(() => heldAs(value, ends));
+  let saving = false;
+  function clear() {
+    way = null;
+    start = null;
+    end = null;
+    ending = false;
+    error = '';
+  }
+  // another date put in from outside, a likely day pressed or an Undo, takes the place of what was typed
+  $effect.pre(() => {
+    const now = heldAs(value, ends);
+    untrack(() => {
+      if (now === known) return;
+      known = now;
+      if (saving || (onsave && node?.contains(document.activeElement))) return;
+      clear();
+    });
+  });
+
   function tell() {
     if (to && !from) error = 'Say since when first.';
     // a field that cannot be read has already said so under itself
     else error = !reads || reads.valid ? '' : reads.error;
-    if (!error && reads?.valid && onchange) onchange(next || null, { ends: stops });
+    if (!onchange) return;
+    const when = error || !reads ? null : next || null;
+    known = heldAs(when, stops);
+    onchange(when, { ends: stops, unread: error || !reads ? { way, start, end } : null });
   }
   const set = (change) => {
     change();
@@ -65,23 +98,25 @@
     if (id === 'in' && /^\d{4}-\d{2}-\d{2}/.test(from)) start = from.slice(0, 7);
     tell();
   }
-  async function save() {
+  const save = inTurn(async () => {
     if (!touched || !onsave) return;
     tell();
     if (error || !reads?.valid) return;
+    const sent = [way, start, end];
     if (changed) {
+      saving = true;
       try {
         await onsave(next || null, { ends: stops });
       } catch (e) {
         error = e.message;
         return;
+      } finally {
+        saving = false;
       }
     }
-    way = null;
-    start = null;
-    end = null;
-    if (!to) ending = false;
-  }
+    // what was typed meanwhile is the next save's
+    if (sent.every((one, i) => one === [way, start, end][i])) clear();
+  });
   const left = (event) => {
     if (!event.currentTarget.contains(event.relatedTarget)) void save();
   };
@@ -91,7 +126,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="span" onfocusout={left} onkeydown={key}>
+<div class="span" bind:this={node} onfocusout={left} onkeydown={key}>
   <div class="part" class:bare={mode === 'bare'}>
     {#if WAYS}
       <select class="way" aria-label={`${label || 'Date'}: how it is known`} value={now} onchange={(event) => turn(event.currentTarget.value)}>

@@ -22,15 +22,17 @@
   let how = $state(was.how ?? 'disbanded');
   let into = $state(was.into ?? null);
   let when = $state(was.when ?? untrack(() => dayRead(wall)));
+  /** The date typed when it cannot be read: nothing is filed over it. */
+  let unread = $state.raw(was.unread ?? null);
   let source = $state(was.source ?? null);
   let error = $state('');
   let busy = $state(false);
   let picking = $state(false);
   let button = $state();
   const plain = $derived(endWords({ attrs: wall.entity(id)?.attrs }));
-  const ready = $derived(validateTemporalValue(when).valid && (kind === 'named' ? named.trim() && when : how !== 'merged' || into));
+  const ready = $derived(!unread && validateTemporalValue(when).valid && (kind === 'named' ? named.trim() && when : how !== 'merged' || into));
 
-  const left = untrack(() => leavesDraft(wall, of, () => (named.trim() || into || source ? $state.snapshot({ part: 'change', change: asked, named, how, into, when, source }) : null)));
+  const left = untrack(() => leavesDraft(wall, of, () => (named.trim() || into || source ? $state.snapshot({ part: 'change', change: asked, named, how, into, when, unread, source }) : null)));
   async function file() {
     if (!ready || busy) return;
     busy = true;
@@ -61,12 +63,12 @@
       <button type="button" class:on={how === 'merged'} aria-pressed={how === 'merged'} bind:this={button} onclick={() => { how = 'merged'; picking = true; }}>{#if into}Into <bdi>{into.label}</bdi>{:else}Merged into…{/if}</button>
     </div>
   {/if}
-  <SpanField mode="day" label={kind === 'named' ? 'Since when' : 'When'} value={when} placeholder={kind === 'named' ? 'since when' : 'no date'} onchange={(next) => (when = next ?? '')} />
-  <LikelyDays {wall} cites={source ? [source] : []} value={when} since={kind === 'named'} onpick={(day) => (when = day)} />
+  <SpanField mode="day" label={kind === 'named' ? 'Since when' : 'When'} value={when} placeholder={kind === 'named' ? 'since when' : 'no date'} typed={unread} onchange={(next, more) => { when = next ?? ''; ({ unread } = more); }} />
+  <LikelyDays {wall} cites={source ? [source] : []} value={when} since={kind === 'named'} onpick={(day) => { when = day; unread = null; }} />
   <SourcePick caseId={wall.state.caseId} {source} onpick={(picked) => (source = picked)} />
   {#if error}<p class="bad" role="alert">{error}</p>{/if}
   <div class="acts">
-    <button type="button" class="btn btn-sm btn-primary" disabled={!ready || busy} title={kind === 'named' && !when ? 'Say since when it is called so' : undefined} onclick={file}><Icon name="check" size={13} />Add</button>
+    <button type="button" class="btn btn-sm btn-primary" disabled={!ready || busy} title={unread ? 'The date cannot be read' : kind === 'named' && !when ? 'Say since when it is called so' : undefined} onclick={file}><Icon name="check" size={13} />Add</button>
     <button type="button" class="btn btn-sm btn-ghost" onclick={() => left.close(onclose)}>Cancel</button>
   </div>
 </section>

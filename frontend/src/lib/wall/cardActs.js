@@ -37,10 +37,16 @@ const restated = (tie, patch = {}) => ({
   ...Object.fromEntries(STATEMENT_ONLY.filter((key) => key in patch).map((key) => [key, patch[key]])),
 });
 
+/** The undated tie each statement was filed in place of, while the wall is open. */
+const became = new Map();
+/** What a tie is told apart by from one act to the next: dated, it is the same tie on its card. */
+export const tieKey = (id) => became.get(id) ?? id;
+
 /** File the statement an undated tie becomes, read as `next` when it is, and follow it with what is picked. Answers its id. */
 async function state(wall, tie, patch = {}, next = null) {
   const said = next ? { ...tie, states: next.states, subject: next.subject, target: next.target, nature: next.value ?? null } : tie;
   const filed = await wall.say(restated(said, patch));
+  became.set(filed.id, tie.id);
   await wall.untie(tie.id);
   const { sel } = wall.state;
   // the scene holds the statement a moment later: until then its card reads as the tie it was
@@ -74,7 +80,7 @@ export function change(wall, tie, patch) {
     if ('confidence' in body) body.confidence = wordOf(body.confidence);
     if (nature !== undefined) body.value = nature?.trim() || null;
     if (!body.when || STATES[tie.states]?.target !== 'at') return wall.patchClaim(tie.id, body);
-    return onItsClock(wall, body.when, { id: tie.target }).then((clock) => wall.patchClaim(tie.id, { ...body, ...clock }));
+    return wall.together('Edited a statement', async () => wall.patchClaim(tie.id, { ...body, ...(await onItsClock(wall, body.when, { id: tie.target })) }));
   }
   if (!STATEMENT_ONLY.some((key) => key in said)) return wall.patchTie(tie.id, nature === undefined ? said : { ...said, nature: nature?.trim() || null });
   return wall.together('cites' in said ? 'Added a source' : 'Dated a tie', () => state(wall, tie, said));
@@ -82,14 +88,15 @@ export function change(wall, tie, patch) {
 
 /**
  * Another reading of the same two: "is a member of" for "leads", its own words, or the same turned
- * round. The days, the sources and how sure stay. `next` is `{ states, subject, target, value }`,
+ * round. The days, the sources and how sure stay, the day it stopped among them: a verb that does
+ * not stop is refused by the case rather than given that day as its first. `next` is `{ states, subject, target, value }`,
  * or `{ type, from, to, nature }` for a verb the case dates nothing by.
  */
 export function reread(wall, tie, next) {
   return wall.together('Corrected a tie', async () => {
     if (tie.kind === 'statement') {
       const { target: kept } = STATES[next.states];
-      await wall.patchClaim(tie.id, { states: next.states, about: [next.subject], joins: [], at: [], [kept]: [next.target], value: next.value ?? null });
+      await wall.patchClaim(tie.id, { states: next.states, about: [next.subject], joins: [], at: [], [kept]: [next.target], value: next.value ?? null, ...(endsOnly(tie.when) ? { ends: true } : {}) });
       return tie.id;
     }
     // what happened on a day is only a statement: it has no undated tie to be

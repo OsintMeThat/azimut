@@ -33,13 +33,20 @@
   const waiting = $derived(tie.status === 'suggested');
   /** A tie that only says the two may be one: settled here, whichever way it goes. */
   const maybeSame = $derived(tie.nature === MAYBE_SAME && subject && target && tie.confidence !== -1);
-  let merging = $state(false);
+  /** The two being made one: `{ entity, other, here }`, `here` whether their wall is still the one open. */
+  let merging = $state.raw(null);
   async function merged({ merge, survivor }) {
-    merging = false;
-    const gone = survivor.id === subject.id ? target : subject;
-    await wall.joined({ merge, survivor: survivor.id, other: gone.id, label: `Made ${gone.label} and ${survivor.label} one` });
+    const { entity, other, here } = merging;
+    merging = null;
+    const gone = survivor.id === entity.id ? other : entity;
+    const said = `${gone.label} and ${survivor.label} are one card now, on every wall.`;
+    // the wall open by now may be of another case: how to part them is not its to remember
+    if (!here()) return void toast(said, 'ok');
+    const label = `Made ${gone.label} and ${survivor.label} one`;
+    await wall.joined({ merge, survivor: survivor.id, other: gone.id, label });
+    if (!here()) return;
     wall.pick('entity', survivor.id);
-    toast(`${gone.label} and ${survivor.label} are one card now, on every wall.`, 'ok', 8000, { label: 'Undo', onClick: () => wall.undo() });
+    toast(said, 'ok', 8000, { label: 'Undo', onClick: wall.undoLast(label) });
   }
   const told = (promise) => promise.catch((e) => toast(e.message, 'danger'));
   function go(id) {
@@ -77,7 +84,7 @@
 {#if maybeSame}
   <section class="part same">
     <p>Are they the same {entityLabel(target.type).toLowerCase()}?</p>
-    <button type="button" class="btn btn-sm btn-primary" title="Everything said of either is then said of one" onclick={() => (merging = true)}>Make them one…</button>
+    <button type="button" class="btn btn-sm btn-primary" title="Everything said of either is then said of one" onclick={() => (merging = { entity: subject, other: target, here: wall.mark() })}>Make them one…</button>
     <button type="button" class="btn btn-sm" title="Kept as ruled out" onclick={() => told(change(wall, tie, { confidence: -1 }))}>No, they are two</button>
   </section>
 {/if}
@@ -89,7 +96,7 @@
 </section>
 
 <footer><TieActs {wall} {tie} foot /></footer>
-{#if merging}<MergeSubjects caseId={wall.state.caseId} entity={subject} initialOther={target} onclose={() => (merging = false)} onmerged={(result) => told(merged(result))} />{/if}
+{#if merging}<MergeSubjects caseId={wall.state.caseId} entity={merging.entity} initialOther={merging.other} onclose={() => (merging = null)} onmerged={(result) => told(merged(result))} />{/if}
 
 <style>
   .turn:not(:empty) { margin-top: 10px; }

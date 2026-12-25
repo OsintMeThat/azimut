@@ -3,13 +3,15 @@
    * What says otherwise, in two answers: which source, and what it says instead. It files the
    * opposing statement over the same days and the contradiction between the two.
    */
-  import { addContrary } from '../../../lib/wall/cardActs.js';
+  import { addContrary, tieKey } from '../../../lib/wall/cardActs.js';
   import { STATES } from '../../../lib/wall/day.js';
+  import { leavesDraft } from '../../../lib/wall/drafts.js';
   import { enterFiles, holdsKeys } from '../../../lib/wall/keys.js';
+  import { untrack } from 'svelte';
   import PickOne from './PickOne.svelte';
   import SourcePick from './SourcePick.svelte';
 
-  let { wall, tie, onclose } = $props();
+  let { wall, tie, /** What it held when somebody pressed elsewhere. */ draft = null, onclose } = $props();
 
   const rule = $derived(STATES[tie.states]);
   /** What the source may name instead, as a question of this tie. */
@@ -36,23 +38,29 @@
   const other = $derived(ELSE[tie.states] && [placed?.[0] ?? ELSE[tie.states][0], ELSE[tie.states][1]]);
   const nobody = $derived(placed ? placed[1] : NONE[tie.states]);
 
-  let source = $state(null);
-  let says = $state(null);
-  let named = $state('');
+  const was = untrack(() => draft ?? {});
+  let source = $state(was.source ?? null);
+  let says = $state(was.says ?? null);
+  let named = $state(was.named ?? '');
+  /** What was typed in the box of who it is instead, and is not chosen yet. */
+  let typed = $state(was.typed ?? '');
   let error = $state('');
   let busy = $state(false);
   let picking = $state(false);
   let elseButton = $state();
 
   const ready = $derived(says && (rule.target !== 'value' || says.denies || named.trim()));
+  const left = untrack(() => leavesDraft(wall, tieKey(tie.id), () => (says || source || typed ? $state.snapshot({ part: 'contrary', source, says, named, typed }) : null)));
   async function file() {
     if (!ready || busy) return;
     busy = true;
     error = '';
+    left.filing();
     try {
       await addContrary(wall, tie, { source: source?.id ?? null, says: says.value === undefined ? says : { value: named.trim() } });
-      onclose();
+      left.close(onclose);
     } catch (e) {
+      left.failed();
       error = e.message;
     } finally {
       busy = false;
@@ -69,7 +77,7 @@
       <button type="button" class:on={says?.value !== undefined} aria-pressed={says?.value !== undefined} onclick={() => (says = { value: '' })}>Another name</button>
     {:else if other}
       <button type="button" class:on={says?.other} aria-pressed={Boolean(says?.other)} bind:this={elseButton} onclick={() => (picking = true)}>
-        {#if says?.other}<bdi>{says.other.label}</bdi>{:else}{other[0]}…{/if}
+        {#if says?.other}<bdi>{says.other.label}</bdi>{:else}{other[0]}…{#if typed}{' '}<bdi>{typed}</bdi>{/if}{/if}
       </button>
     {/if}
     {#if nobody}
@@ -81,12 +89,12 @@
   {#if error}<p class="bad" role="alert">{error}</p>{/if}
   <div class="acts">
     <button type="button" class="btn btn-sm btn-primary" disabled={!ready || busy} title={ready ? undefined : 'Say what it says first'} onclick={file}>Add it</button>
-    <button type="button" class="btn btn-sm btn-ghost" onclick={onclose}>Cancel</button>
+    <button type="button" class="btn btn-sm btn-ghost" onclick={() => left.close(onclose)}>Cancel</button>
   </div>
 </section>
 
 {#if picking}
-  <PickOne caseId={wall.state.caseId} anchor={elseButton} types={other[1]} exclude={[tie.subject, tie.target].filter(Boolean)} label={other[0]}
+  <PickOne caseId={wall.state.caseId} anchor={elseButton} types={other[1]} exclude={[tie.subject, tie.target].filter(Boolean)} label={other[0]} bind:query={typed}
     onpick={(picked) => (says = { other: picked })} onclose={() => (picking = false)} />
 {/if}
 

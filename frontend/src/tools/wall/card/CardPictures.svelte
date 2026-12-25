@@ -76,11 +76,13 @@
   }
   /** A picture that came from the computer is kept nowhere else: asked first, and no Undo pretends otherwise. */
   async function destroy() {
+    const here = wall.mark();
     busy = true;
     try {
       await api.del(`/api/cases/${encodeURIComponent(caseId)}/entities/${entity.id}/images/${asking.id}`);
       asking = null;
       reloadCaseSoon();
+      if (!here()) return;
       await wall.reload();
       images = await readPictures(wall, entity.id);
     } catch (e) {

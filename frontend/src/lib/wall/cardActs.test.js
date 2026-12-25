@@ -126,6 +126,11 @@ describe('another reading of the same two', () => {
     expect(held.writes()).toEqual([['patchClaim', 'led', { states: 'member-of', about: ['radko'], joins: ['bde'], at: [], value: null }]]);
   });
 
+  it('says again that the day is the one it stopped, which the case drops with the verb', async () => {
+    await reread(held.wall, held.claim('under'), { states: 'member-of', subject: 'bde', target: 'army', value: null });
+    expect(held.writes()).toEqual([['patchClaim', 'under', { states: 'member-of', about: ['bde'], joins: ['army'], at: [], value: null, ends: true }]]);
+  });
+
   it('files a tie again, as sure as it was', async () => {
     await reread(held.wall, held.link('knows'), { states: 'associated-with', subject: 'radko', target: 'ilen', value: 'brother of' });
     expect(held.writes()).toEqual([

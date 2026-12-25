@@ -10,11 +10,13 @@
   import Icon from '../../../components/Icon.svelte';
   import MediaViewer from '../../../components/MediaViewer.svelte';
   import { toast } from '../../../lib/state.svelte.js';
-  import { addSource, change, dropSource } from '../../../lib/wall/cardActs.js';
+  import { addSource, change, dropSource, tieKey } from '../../../lib/wall/cardActs.js';
   import { endsOnly, handsOf, handsText, sourcesOf, tieOf, whenText } from '../../../lib/wall/cardFacts.js';
   import { WORDS_FOR } from '../../../lib/wall/cardOffers.js';
   import { STATES } from '../../../lib/wall/day.js';
+  import { takeDraft } from '../../../lib/wall/drafts.js';
   import { sentence } from '../../../lib/wall/words.js';
+  import { untrack } from 'svelte';
   import Contrary from './Contrary.svelte';
   import InlineText from './InlineText.svelte';
   import LikelyDays from './LikelyDays.svelte';
@@ -39,7 +41,8 @@
 
   /** The tie a source is being found for: the box may be answered once another is picked. */
   let sourcing = $state.raw(null);
-  let contrary = $state(null);
+  /** What says otherwise, being written: `{ draft }`, what somebody left there or null. */
+  let contrary = $state.raw(untrack(() => { const draft = takeDraft(wall, tieKey(tie.id)); return draft && { draft }; }));
   let viewing = $state(null);
   let adder = $state();
 
@@ -104,11 +107,11 @@
     {/each}
 
     {#if contrary}
-      <Contrary {wall} {tie} onclose={() => (contrary = null)} />
+      <Contrary {wall} {tie} draft={contrary.draft} onclose={() => (contrary = null)} />
     {:else}
       <div class="acts">
         <button type="button" class="btn btn-sm" bind:this={adder} aria-haspopup="dialog" onclick={() => (sourcing = tie)}><Icon name="paperclip" size={13} />Add a source</button>
-        <button type="button" class="btn btn-sm btn-ghost" onclick={() => (contrary = true)}>Something says otherwise</button>
+        <button type="button" class="btn btn-sm btn-ghost" onclick={() => (contrary = { draft: null })}>Something says otherwise</button>
       </div>
     {/if}
   {/if}

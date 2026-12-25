@@ -135,9 +135,12 @@
   }
   const told = (promise) => promise.catch((e) => toast(e.message, 'danger'));
   /** Where a place is, in any form the app reads; emptied, nobody knows. */
-  async function locate(text) {
-    const { lat, lon } = text ? await readPosition(text) : { lat: null, lon: null };
-    return wall.patchEntity(id, { attrs: { lat, lon } });
+  function locate(text) {
+    const { id: place, label } = entity;
+    return wall.together(`Edited ${label}`, async () => {
+      const { lat, lon } = text ? await readPosition(text) : { lat: null, lon: null };
+      return wall.patchEntity(place, { attrs: { lat, lon } });
+    });
   }
   const proposal = (tie) => sentence(tie.states ?? '', wall.nameOf(tie.subject), tie.value ?? (tie.target ? wall.nameOf(tie.target) : ''), tie);
 </script>

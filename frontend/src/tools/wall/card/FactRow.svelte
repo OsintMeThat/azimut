@@ -4,6 +4,7 @@
    * is known. The arrow beside the name goes to that card, or puts it on the wall when it has none.
    */
   import Icon from '../../../components/Icon.svelte';
+  import { tieKey } from '../../../lib/wall/cardActs.js';
   import { leadOf, many, noneOf, sourcesOf, tieOf, whenText } from '../../../lib/wall/cardFacts.js';
   import { relationReading } from '../../../lib/relations.svelte.js';
   import { toast } from '../../../lib/state.svelte.js';
@@ -61,11 +62,14 @@
     {#if on || put}<button type="button" class="go" aria-label={put ? `Put ${name} on the wall` : `Open the card of ${name}`} title={put ? 'Put it on the wall' : 'Open its card'} onclick={go}><Icon name={put ? 'plus' : 'arrowRight'} size={13} /></button>{/if}
   </div>
   {#if open && tie}
-    <div class="more">
-      <TieTurn {wall} {tie} />
-      <KnowHow {wall} {tie} />
-      <TieActs {wall} {tie} />
-    </div>
+    <!-- on another day the line may be another tie: nothing half written of the first goes on it -->
+    {#key tieKey(tie.id)}
+      <div class="more">
+        <TieTurn {wall} {tie} />
+        <KnowHow {wall} {tie} />
+        <TieActs {wall} {tie} />
+      </div>
+    {/key}
   {/if}
 </div>
 

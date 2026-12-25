@@ -8,6 +8,7 @@
   import Icon from '../../components/Icon.svelte';
   import { loadEntityTypes } from '../../lib/entityTypes.svelte.js';
   import { loadRelationTypes } from '../../lib/relations.svelte.js';
+  import { tieKey } from '../../lib/wall/cardActs.js';
   import { tieOf } from '../../lib/wall/cardFacts.js';
   import { knownWall } from '../../lib/wall/known.js';
   import ApartCard from './card/ApartCard.svelte';
@@ -55,7 +56,7 @@
     <button type="button" class="close" aria-label="Close" title="Close, Esc" onclick={close}><Icon name="x" size={14} /></button>
     <div class="inside">
       {#if entity}{#key entity.id}<EntityCard {wall} {canvas} {entity} />{/key}
-      {:else if tie}{#key `${tie.states ?? tie.type} ${tie.subject} ${tie.target}`}<TieCard {wall} {canvas} {tie} />{/key}
+      {:else if tie}{#key tieKey(tie.id)}<TieCard {wall} {canvas} {tie} />{/key}
       {:else if pair?.every(Boolean)}{#key picked.id}<ApartCard {wall} {canvas} {pair} />{/key}
       {:else}<ManyCard {wall} {canvas} entities={several} />{/if}
     </div>

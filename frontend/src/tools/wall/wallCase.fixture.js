@@ -14,7 +14,7 @@ const ATTRS = {
   person: [words('role', 'Role'), words('aliases', 'Also known as')],
   place: [words('kind', 'Kind of place'), { key: 'radius_m', label: 'Uncertainty radius (m)', kind: 'number' }, words('method', 'How this point was found')],
 };
-const TYPES = ['person', 'organization', 'place', 'equipment-type', 'proof', 'social-post', 'claim', 'media'].map((type) => ({ type, label: type.replace(/^./, (letter) => letter.toUpperCase()), family: 'actor', attrs: ATTRS[type] ?? [] }));
+const TYPES = ['person', 'organization', 'place', 'equipment-type', 'proof', 'social-post', 'claim', 'media'].map((type) => ({ type, label: type.replace(/^./, (letter) => letter.toUpperCase()), family: 'actor', attrs: ATTRS[type] ?? [], image_gallery: ['person', 'organization', 'equipment-type'].includes(type) }));
 /** What a statement may cite, a witness and another statement among them. */
 const CITES = { type: 'cites', label: 'cites', inverse_label: 'is cited by', from_types: ['claim'], to_types: ['proof', 'social-post', 'media', 'claim', 'person'], manual: true, action: 'claim', group: '', from_media_kinds: [], to_media_kinds: [] };
 let count = 0;

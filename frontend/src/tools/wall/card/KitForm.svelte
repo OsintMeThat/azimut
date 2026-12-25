@@ -21,6 +21,10 @@
   let count = $state('count' in was ? was.count : 1);
   let condition = $state(was.condition ?? null);
   let when = $state(was.when ?? untrack(() => dayRead(wall)));
+  /** The date typed when it cannot be read: nothing is filed over it. */
+  let unread = $state.raw(was.unread ?? null);
+  /** Something is typed for how many, and it is no number: the field then reads as empty. */
+  let noNumber = $state(false);
   let error = $state('');
   let busy = $state(false);
   let picking = $state(false);
@@ -28,11 +32,11 @@
   let typed = $state(was.typed ?? '');
   /** The loss it may be the same as, once Add was pressed. */
   let same = $state(null);
-  const wrongCount = $derived(count !== null && count !== undefined && !(Number.isInteger(count) && count > 0));
-  const ready = $derived(model && !wrongCount && validateTemporalValue(when).valid);
+  const wrongCount = $derived(noNumber || (count !== null && count !== undefined && !(Number.isInteger(count) && count > 0)));
+  const ready = $derived(model && !wrongCount && !unread && validateTemporalValue(when).valid);
   const again = $derived(model?.id ? sameLosses(wall.facts, unit, model.id, condition, when)[0] ?? null : null);
 
-  const left = untrack(() => leavesDraft(wall, of, () => (model || typed || source || condition ? $state.snapshot({ part: 'kit', model, source, count, condition, when, typed }) : null)));
+  const left = untrack(() => leavesDraft(wall, of, () => (model || typed || source || condition ? $state.snapshot({ part: 'kit', model, source, count, condition, when, unread, typed }) : null)));
   async function run(go) {
     if (busy) return;
     busy = true;
@@ -58,7 +62,7 @@
   const cite = () => run(() => (source ? addSource(wall, same, source.id) : Promise.resolve()));
   // the question is about what was typed: changed, it is asked again
   $effect(() => {
-    void [model, condition, when, count];
+    void [model, condition, when, count, unread, noNumber];
     same = null;
   });
 </script>
@@ -66,22 +70,22 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section class="kit" aria-label="Equipment seen or lost" use:holdsKeys onkeydown={enterFiles(file)}>
   <div class="pair">
-    <input class="input" type="number" min="1" step="1" aria-label="How many" title="How many, empty when nobody counted" placeholder="?" bind:value={count} aria-invalid={wrongCount} />
+    <input class="input" type="number" min="1" step="1" aria-label="How many" title="How many, empty when nobody counted" placeholder="?" bind:value={count} oninput={(event) => (noNumber = Boolean(event.currentTarget.validity?.badInput))} aria-invalid={wrongCount} />
     <button type="button" class="who" class:set={model} bind:this={modelButton} onclick={() => (picking = true)}>{#if model}<bdi>{model.label}</bdi>{:else if typed}<bdi>{typed}</bdi>{:else}Which model?{/if}<Icon name="chevronDown" size={12} /></button>
   </div>
   <div class="ways" role="group" aria-label="In what state">
     {#each CONDITIONS as state (state.id)}<button type="button" class:on={condition === state.id} class:lost={state.id} aria-pressed={condition === state.id} onclick={() => (condition = state.id)}>{state.label}</button>{/each}
   </div>
-  <SpanField mode="day" value={when} onchange={(next) => (when = next ?? '')} />
-  <LikelyDays {wall} cites={source ? [source] : []} value={when} since={false} onpick={(day) => (when = day)} />
+  <SpanField mode="day" value={when} typed={unread} onchange={(next, more) => { when = next ?? ''; ({ unread } = more); }} />
+  <LikelyDays {wall} cites={source ? [source] : []} value={when} since={false} onpick={(day) => { when = day; unread = null; }} />
   <SourcePick caseId={wall.state.caseId} {source} words="Seen where? A photo, a video, a proof" onpick={(picked) => (source = picked)} />
-  {#if !when}<p class="note">With no date it counts from the start.</p>{/if}
+  {#if !when && !unread}<p class="note">With no date it counts from the start.</p>{/if}
   {#if error}<p class="bad" role="alert">{error}</p>{/if}
   {#if same}
     <AlreadyCounted words={lossWords({ ...same, when: same.when?.raw }, model.label)} from={sourcesOf(wall.facts, same)[0]?.label} {busy} onsame={cite} onother={tally} />
   {/if}
   <div class="acts">
-    {#if !same}<button type="button" class="btn btn-sm btn-primary" disabled={!ready || busy} title={model ? undefined : 'Pick the model first'} onclick={file}>Add</button>{/if}
+    {#if !same}<button type="button" class="btn btn-sm btn-primary" disabled={!ready || busy} title={!model ? 'Pick the model first' : wrongCount ? 'How many is a whole number, or nothing' : unread ? 'The date cannot be read' : undefined} onclick={file}>Add</button>{/if}
     <button type="button" class="btn btn-sm btn-ghost" onclick={() => left.close(onclose)}>Cancel</button>
   </div>
 </section>

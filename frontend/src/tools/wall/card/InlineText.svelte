@@ -2,18 +2,20 @@
   /**
    * A line of text read as text and edited where it stands: pressed, it is a field; left, it is
    * saved. Enter saves, Escape puts back what was there. A save the case refuses keeps what was
-   * typed and says why.
+   * typed and says why, and what is typed while one is on its way stays.
    */
+  import { inTurn } from '../../../lib/wall/inTurn.js';
+
   let { value = '', label, placeholder = '', lines = 1, required = '', title = undefined, onsave } = $props();
 
   let draft = $state(null);
   let error = $state('');
-  let saving = $state(false);
   const shown = $derived(draft ?? value ?? '');
 
-  async function save() {
-    if (draft === null || saving) return;
-    const next = draft.trim();
+  const save = inTurn(async () => {
+    if (draft === null) return;
+    const typed = draft;
+    const next = typed.trim();
     if (next === (value ?? '').trim()) {
       draft = null;
       error = '';
@@ -23,17 +25,14 @@
       error = required;
       return;
     }
-    saving = true;
     error = '';
     try {
       await onsave?.(next);
-      draft = null;
+      if (draft === typed) draft = null;
     } catch (e) {
       error = e.message;
-    } finally {
-      saving = false;
     }
-  }
+  });
   function key(event) {
     if (event.key === 'Enter' && (lines === 1 || event.ctrlKey || event.metaKey)) {
       event.preventDefault();

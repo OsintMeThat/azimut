@@ -40,6 +40,8 @@
   let how = $state(was.how ?? 'changed');
   let when = $state(was.when ?? untrack(() => dayRead(wall)));
   let ends = $state(was.ends ?? false);
+  /** The date typed when it cannot be read: nothing is filed over it. */
+  let unread = $state.raw(was.unread ?? null);
   let source = $state(was.source ?? null);
   let busy = $state(false);
   let error = $state('');
@@ -75,7 +77,7 @@
     return heldAll(wall.facts, states, subject, wall.day).find((one) => one.target === target) ?? null;
   });
   const disagrees = $derived(Boolean(held) && !said && how === 'otherwise');
-  const readable = $derived(validateTemporalValue(when).valid);
+  const readable = $derived(!unread && validateTemporalValue(when).valid);
   const sentenceSo = $derived(other || none ? sentence(states, inward ? other.label : label, none ? '' : inward ? label : other.label, { value }) : '');
   const before = $derived(when && held && !ends ? spanOf(when)?.[0] : null);
 
@@ -95,7 +97,7 @@
     if (button && !untrack(() => other || none)) picking = true;
   });
   const left = untrack(() => leavesDraft(wall, of, () => (other || none || typed || words.trim() || source
-    ? { ...$state.snapshot({ part: 'tie', other, none, kind, words, how, when, ends, source, typed }), offer: asked } : null)));
+    ? { ...$state.snapshot({ part: 'tie', other, none, kind, words, how, when, ends, unread, source, typed }), offer: asked } : null)));
 
   /** Named, the hand goes to what is asked next, from which Enter files it: since when, where somebody holds it. */
   async function chosen(who) {
@@ -162,8 +164,8 @@
     {#if disagrees}
       <p class="note">{heldName} stays, with this beside it: two answers over the same days.</p>
     {:else}
-      <div class="when"><SpanField mode={rule.moment ? 'day' : 'span'} value={when} {ends} said={sentenceSo} placeholder={rule.moment ? '14 Mar 2026 09:20' : ''} onchange={(next, more) => { when = next ?? ''; ({ ends } = more); }} /></div>
-      <LikelyDays {wall} cites={source ? [source] : []} value={when} hour={rule.moment} since={!rule.moment} onpick={(day) => { when = day; ends = false; }} />
+      <div class="when"><SpanField mode={rule.moment ? 'day' : 'span'} value={when} {ends} typed={unread} said={sentenceSo} placeholder={rule.moment ? '14 Mar 2026 09:20' : ''} onchange={(next, more) => { when = next ?? ''; ({ ends, unread } = more); }} /></div>
+      <LikelyDays {wall} cites={source ? [source] : []} value={when} hour={rule.moment} since={!rule.moment} onpick={(day) => { when = day; ends = false; unread = null; }} />
       {#if held}
         <p class="note">{#if before}{heldName} until {isCoarse(when.split('/')[0]) ? dayWords(when, before) : dayText(before - 1)}.{:else}Since when? {heldName} holds until then.{/if}</p>
       {:else if against && !when}
