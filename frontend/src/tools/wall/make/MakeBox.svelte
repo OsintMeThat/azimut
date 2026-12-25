@@ -13,6 +13,7 @@
   import DateField from '../../../components/DateField.svelte';
   import Icon from '../../../components/Icon.svelte';
   import { fetchAllEntities } from '../../../lib/catalog.js';
+  import { carriesOutsideFiles } from '../../../lib/drag.js';
   import { entityLabel, typeIcon } from '../../../lib/entityTypes.svelte.js';
   import { toast } from '../../../lib/state.svelte.js';
   import { ECHELONS, fold, rankOf } from '../../../lib/wall/echelon.js';
@@ -351,8 +352,8 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="make" class:aside bind:this={box} use:holdsKeys onkeydowncapture={key} onpastecapture={paste} oninput={() => { leaving = false; pressed = Date.now(); }}
-  ondragover={(event) => { if (kind === 'force' && event.dataTransfer?.types?.includes('Files')) { event.preventDefault(); event.stopPropagation(); } }}
-  ondrop={(event) => { const picture = kind === 'force' && pictureOf(event.dataTransfer?.files); if (picture) { event.preventDefault(); event.stopPropagation(); wear(picture); } }}>
+  ondragover={(event) => { if (kind === 'force' && carriesOutsideFiles(event)) { event.preventDefault(); event.stopPropagation(); } }}
+  ondrop={(event) => { const picture = kind === 'force' && carriesOutsideFiles(event) && pictureOf(event.dataTransfer?.files); if (picture) { event.preventDefault(); event.stopPropagation(); wear(picture); } }}>
   <header><h2>{pasted !== null ? 'Paste a list' : title}</h2><button type="button" class="off" title="Close, Esc" aria-label="Close" onclick={close}><Icon name="x" size={14} /></button></header>
   {#if pasted !== null}
     <p class="how">{lists.how ?? (type === 'person' ? 'What is indented is a child of the line above it.' : 'What is indented goes under the line above it.')}</p>
