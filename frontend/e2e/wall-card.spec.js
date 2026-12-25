@@ -65,6 +65,13 @@ test('a tie gets its day, a source and another that says otherwise', async ({ pa
   await expect(panel.getByText('since 14 Mar 2026').first()).toBeVisible();
 
   await panel.getByRole('button', { name: 'Add a source' }).click();
+  // Enter files nothing while nothing is typed: the first of the list was never chosen
+  const finder = page.getByRole('dialog', { name: 'Add a source' }).getByRole('searchbox');
+  await expect(finder).toBeFocused();
+  await expect(page.getByRole('dialog', { name: 'Add a source' }).getByRole('option').first()).toBeVisible();
+  await finder.press('Enter');
+  await expect(finder).toBeVisible();
+  expect(held.statements[0].cites).toEqual([]);
   await choose(page, 'Add a source', 'Order of the day');
   await expect(panel.getByRole('list', { name: 'Sources' }).getByText('Order of the day')).toBeVisible();
   expect(held.statements[0].cites).toEqual(['page']);
@@ -89,8 +96,11 @@ test('a tie gets its day, a source and another that says otherwise', async ({ pa
 
 test('the gaps name what is missing and open the card it is about', async ({ page }) => {
   await install(page, { links: [] });
-  await page.getByRole('button', { name: /gaps?$/ }).click();
-  await page.getByRole('button', { name: /41st Brigade.*no known leader/i }).click();
+  // a leader nobody named is found out, not settled: it is counted in the list alone
+  const button = page.getByRole('button', { name: 'To check' });
+  await button.click();
+  const list = page.getByRole('dialog', { name: 'To check' });
+  await list.getByRole('button', { name: /41st Brigade.*no known leader/i }).click();
   await expect(page.getByRole('complementary', { name: '41st Brigade' })).toBeVisible();
 });
 
@@ -125,15 +135,23 @@ test('who has no card is read by name, put on the wall in one press, and in no p
   await expect(cardOf(page, 'Oren Falk')).toHaveCount(0);
 
   // two sightings are compared with neither place on the wall, and one press puts both there
-  await page.getByRole('button', { name: /gaps?$/ }).click();
+  const settle = page.getByRole('button', { name: '1 to settle' });
+  await settle.click();
+  const [list, bar] = [await page.getByRole('dialog', { name: 'To check' }).boundingBox(), await settle.boundingBox()];
+  expect(list.y, 'the list never covers the bar it opens from').toBeGreaterThanOrEqual(bar.y + bar.height);
   await page.getByRole('button', { name: /Ilen Corin.*twelve minutes and 37 km apart/ }).click();
   await page.getByRole('button', { name: 'Put both places on the wall' }).click();
   await expect(cardOf(page, 'Kiln crossing')).toBeVisible();
   await expect(cardOf(page, 'Osk depot')).toBeVisible();
 });
 
-test('the wall leaves as a picture, a name hidden in the file itself', async ({ page }) => {
-  await install(page);
+test('the wall leaves as a picture, a name and a home hidden in the file itself', async ({ page }) => {
+  const home = { ...entity('lane', 'place', '8 Tannery Lane'), point: { lat: -41.6032, lon: 62.9817 } };
+  const cards = { ...WALL.spec.people.cards, lane: at(420, 260) };
+  await install(page, {
+    entities: [...ENTITIES, home], links: [...LINKS, { id: 'lnk_home', type: 'based-at', from: 'ilen', to: 'lane', nature: 'home' }],
+    walls: [{ ...WALL, spec: { ...WALL.spec, people: { ...WALL.spec.people, cards } } }],
+  });
   const written = [];
   await page.route(`**/api/cases/${CASE_ID}/plates`, (route) => {
     written.push(route.request().postDataJSON());
@@ -142,14 +160,17 @@ test('the wall leaves as a picture, a name hidden in the file itself', async ({ 
   await page.getByRole('button', { name: /[Pp]icture/ }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Picture of this wall' });
   await expect(dialog.getByRole('img', { name: /North road/ })).toBeVisible();
+  const src = await dialog.getByRole('img', { name: /North road/ }).getAttribute('src');
+  expect(await page.evaluate((url) => fetch(url).then((answer) => answer.text()), src)).toContain('Tannery');
   await dialog.getByRole('checkbox', { name: /Names of people/ }).check();
+  await expect(dialog.getByRole('checkbox', { name: /Homes/ })).toBeChecked();
   await dialog.getByRole('radio', { name: 'SVG' }).click();
   await dialog.getByRole('button', { name: 'Save the file' }).click();
   await expect.poll(() => written.length).toBe(1);
   expect(written[0].format).toBe('svg');
   expect(written[0].svg).toContain('41st Brigade');
   expect(written[0].svg).toContain('20 Mar 2026');
-  expect(written[0].svg).not.toContain('Vescar');
+  for (const hidden of ['Vescar', 'Tannery', '-41.60', 'lives at']) expect(written[0].svg).not.toContain(hidden);
   await expect(dialog).toHaveCount(0);
 });
 
