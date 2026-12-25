@@ -24,6 +24,8 @@ from .scan import DATABASE, MANIFEST
 ADDED, CHANGED, REMOVED = "added", "changed", "removed"
 #: The columns of an entity that another one restates, or that only Azimut reads.
 _DERIVED = {"search_text"}
+#: What a media can be counted as (`_KIND`).
+_MEDIA = {"media", "video", "audio", "file"}
 MAX_THINGS = 5000
 MAX_PICTURES = 5
 
@@ -62,15 +64,23 @@ class Changes:
 
 
 def merged(parts: Iterable[Iterable[Any]]) -> Changes:
-    """Several saves' `things` in the order they were made, as one change."""
+    """Several saves' `things` in the order they were made, as one change. One media is one thing by
+    its id: a save made before videos were told apart says "media" where a later one says "video"."""
     out = Changes()
+    kinds: dict[str, str] = {}
     for things in parts:
         for one in things:
             if not (isinstance(one, list) and len(one) == 3 and all(isinstance(word, str) for word in one)):
                 continue
-            key, how, before = (one[0], one[1]), one[2], out.things.get((one[0], one[1]))
+            kind, ident, how = one
             if how not in (ADDED, CHANGED, REMOVED):
                 continue
+            if kind in _MEDIA:
+                was = str(kinds.get(ident, kind))
+                kind = kinds[ident] = was if kind == "media" else kind
+                if (was, ident) in out.things:
+                    out.things[(kind, ident)] = out.things.pop((was, ident))
+            key, before = (kind, ident), out.things.get((kind, ident))
             if before == ADDED and how == REMOVED:
                 del out.things[key]
             elif before == ADDED or (before == CHANGED and how == ADDED):
@@ -160,6 +170,10 @@ def owners(conn: sqlite3.Connection) -> Owners:
 #: Rows of the case itself, by table and the number of columns of its key. What another table or a
 #: file restates (`media_items`, `temporal_items`) says nothing of its own.
 _CASE_ROWS = {"folders": 1, "graph_pins": 2}
+#: A media counts as what it is, "media" for a picture, so that "2 pictures added" is true.
+_KIND = ("SELECT e.id, CASE WHEN e.type <> 'media' OR COALESCE(m.kind, '') IN ('', 'image') THEN e.type"
+         " WHEN m.kind IN ('video', 'audio') THEN m.kind ELSE 'file' END AS said"
+         " FROM entities e LEFT JOIN media_items m ON m.entity_id = e.id")
 
 
 def between(old: State, new: State) -> Changes:
@@ -205,6 +219,8 @@ def between(old: State, new: State) -> Changes:
 
         _files(out, old, new, owners(was), owners(now), before, after, type_at)
         _pictures(out, now)
+        said = {**dict(was.execute(_KIND).fetchall()), **dict(now.execute(_KIND).fetchall())}
+        out.things = {(said[ident] if kind == "media" else kind, ident): how for (kind, ident), how in out.things.items()}
     return out
 
 
@@ -249,4 +265,4 @@ def contents(database: Path) -> dict[str, int]:
     """How many of each thing a case holds."""
     with closing(open_read(database)) as conn:
         return {str(kind): int(count) for kind, count in
-                conn.execute("SELECT type, COUNT(*) FROM entities GROUP BY type ORDER BY COUNT(*) DESC, type")}
+                conn.execute(f"SELECT said, COUNT(*) FROM ({_KIND}) GROUP BY said ORDER BY COUNT(*) DESC, said")}  # noqa: S608

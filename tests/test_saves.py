@@ -184,6 +184,33 @@ def test_each_kind_of_change_is_counted_once(client, small, place):
     assert now.things[("media", media["id"])] == "removed"
 
 
+def test_a_video_is_not_counted_as_a_picture(client, small, place):
+    save(small, place, PASSWORD)
+    client.post(f"/api/cases/{small.id}/media/upload",
+                files={"file": ("pier.png", fullcase._png((90, 70), (1, 2, 3)), "image/png")})
+    workqueue.wait_until_idle(timeout=60)
+    with closing(sqlite3.connect(small.db_path)) as conn:
+        kinds = [row[0] for row in conn.execute("SELECT kind FROM media_items")]
+        conn.execute("UPDATE media_items SET kind = 'video' WHERE filename LIKE 'pier%'")
+        conn.commit()
+    assert set(kinds) == {"image"}
+    assert changes.contents(small.db_path)["video"] == 1 and changes.contents(small.db_path)["media"] == len(kinds) - 1
+    assert saving.unsaved(small, link.read(small)).said()["entries"][0] == {
+        "type": "video", "added": 1, "changed": 0, "removed": 0}
+
+    # added in one save and changed in a later one, it is one thing under one name in both
+    added = save(small)["save"]
+    with closing(sqlite3.connect(small.db_path)) as conn:
+        film = conn.execute("SELECT entity_id FROM media_items WHERE kind = 'video'").fetchone()[0]
+    small.update_entity(film, {"label": "The pier at noon"})
+    changed = save(small)["save"]
+    bringing.unlock(place, link.read(small).vault, None)
+    records = bringing.opened(link.read(small).vault).records
+    things = [records[one].data["things"] for one in (added, changed)]
+    assert ["video", film, "added"] in things[0] and ["video", film, "changed"] in things[1]
+    assert {key: how for key, how in changes.merged(things).things.items() if key[1] == film} == {("video", film): "added"}
+
+
 def test_a_cut_save_does_not_show_and_the_next_one_goes_on(small, place, monkeypatch):
     monkeypatch.setattr(fmt, "PACK_SIZE", 300_000)
     for index in range(4):
@@ -366,6 +393,14 @@ def test_saves_are_told_in_the_order_they_were_made_whatever_the_clocks_said():
     # b was made from a on a computer whose clock is late, c in the same second as d, from it
     saves = {b: record(b, a, at=1), a: record(a, at=5), c: record(c, d, at=9), d: record(d, b, at=9)}
     assert [one.id for one in history.latest_first(saves)] == [c, d, b, a]
+
+
+def test_a_media_is_one_thing_whatever_an_older_save_called_it():
+    for first, second in (("media", "video"), ("video", "media")):
+        made = changes.merged([[[first, "m1", "added"], [first, "m2", "changed"], [first, "m3", "added"]],
+                               [[second, "m1", "changed"], [second, "m2", "removed"], [second, "m3", "removed"]]])
+        assert made.things == {("video", "m1"): "added", ("video", "m2"): "removed"}
+        assert made.said()["count"] == 2
 
 
 def test_things_of_several_saves_read_as_one_change():
