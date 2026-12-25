@@ -15,7 +15,7 @@ describe('Export folder picker', () => {
   });
 
   it('does not select a folder the backend says is unwritable', () => {
-    expect(source).toContain('disabled={busy || !view?.writable}');
+    expect(source).toContain('disabled={busy || !view || (!reading && !view.writable)}');
     expect(source).toContain("Azimut can't write in that folder. Pick another one.");
   });
 });

@@ -7,6 +7,9 @@
    * happens server-side (`/api/folders`, engine/exportdir.py) and only folder
    * names ever come back. Choosing saves the folder for that kind of export, so
    * the next export goes there without asking.
+   *
+   * With `onpick` it only answers the folder and saves no destination. `reading` is for a
+   * folder nothing will be written in, so any that opens will do and none is made there.
    */
   import {
     CASE_FOLDER_LABEL,
@@ -19,11 +22,14 @@
   import Modal from './Modal.svelte';
 
   let {
-    kind,
+    kind = '',
     current = '',
+    title = 'Export destination',
     confirmLabel = 'Use this folder',
     onclose,
     onchosen,
+    onpick = null,
+    reading = false,
   } = $props();
 
   let roots = $state([]);
@@ -76,6 +82,10 @@
   }
 
   async function choose(path) {
+    if (onpick) {
+      onpick(path);
+      return;
+    }
     busy = true;
     error = '';
     try {
@@ -90,7 +100,7 @@
   }
 </script>
 
-<Modal title="Export destination" {onclose} width="560px">
+<Modal {title} {onclose} width="560px">
   <div class="picker">
     <div class="roots">
       {#each roots as root (root.path)}
@@ -147,27 +157,31 @@
     {/if}
 
     <footer>
-      <button
-        class="btn btn-sm"
-        onclick={() => (naming = true)}
-        disabled={busy || !view?.writable || naming}
-      >
-        New folder
-      </button>
+      {#if !reading}
+        <button
+          class="btn btn-sm"
+          onclick={() => (naming = true)}
+          disabled={busy || !view?.writable || naming}
+        >
+          New folder
+        </button>
+      {/if}
       <span class="spacer"></span>
-      <button class="btn btn-sm" onclick={() => choose('')} disabled={busy || !current}>
-        Use {CASE_FOLDER_LABEL}
-      </button>
+      {#if !onpick}
+        <button class="btn btn-sm" onclick={() => choose('')} disabled={busy || !current}>
+          Use {CASE_FOLDER_LABEL}
+        </button>
+      {/if}
       <button
         class="btn btn-sm btn-primary"
         onclick={() => choose(view.path)}
-        disabled={busy || !view?.writable}
+        disabled={busy || !view || (!reading && !view.writable)}
       >
         {confirmLabel}
       </button>
     </footer>
 
-    {#if view && !view.writable}
+    {#if view && !view.writable && !reading}
       <p class="note">Azimut can't write in that folder. Pick another one.</p>
     {/if}
   </div>
