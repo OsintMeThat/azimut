@@ -97,12 +97,38 @@ class Facts:
     )
 
 
+def _threaded(own: Sequence[Mapping[str, Any]], far: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The wall's rows with those from beyond it, each in its turn. One of the wall's given again
+    takes its own place."""
+    ids = {row["id"] for row in own}
+    again = {row["id"]: row for row in far if row["id"] in ids}
+    rest = sorted((row for row in far if row["id"] not in ids), key=lambda row: int(row["after"]))
+    out: list[Mapping[str, Any]] = []
+    for at, row in enumerate(own):
+        while rest and rest[0]["after"] <= at:
+            out.append(rest.pop(0))
+        out.append(again.get(row["id"], row))
+    return [*out, *rest]
+
+
 def read_facts(scene: Mapping[str, Any]) -> Facts:
+    """The scene read. What it holds of things not on the wall (``beyond``) decides like the rest,
+    for what is said of a thing on it: it adds no unit and nothing that waits."""
     facts = Facts(scene)
     ties = [rule for rule in STATES.values() if rule.link]
-    for link in scene.get("links") or ():
+    beyond = scene.get("beyond") or {}
+    links, statements = (_threaded(scene.get(key) or (), beyond.get(key) or ()) for key in ("links", "statements"))
+    own = {row["id"] for key in ("links", "statements") for row in scene.get(key) or ()} if beyond else None
+    here = scene.get("entities") or {}
+
+    def drawn(ident: str, row: Mapping[str, Any]) -> bool:
+        return own is None or row["id"] in own or ident in here
+
+    for link in links:
+        mine = own is None or link["id"] in own
         if link.get("status") == "suggested":
-            facts.waiting["links"].append(link)
+            if mine:
+                facts.waiting["links"].append(link)
             continue
         for rule in ties:
             if rule.link != link["type"]:
@@ -112,19 +138,22 @@ def read_facts(scene: Mapping[str, Any]) -> Facts:
             if rule.kinds and rule.kind(words) is None:
                 words = None
             entry = _Entry(other, None, None, sureness(link.get("confidence")), link=link["id"], value=words)
-            facts.base.setdefault((rule.states, subject), []).append(entry)
-            if rule.both:
+            if drawn(subject, link):
+                facts.base.setdefault((rule.states, subject), []).append(entry)
+            if rule.both and drawn(other, link):
                 facts.base.setdefault((rule.states, other), []).append(entry.toward(subject))
-            if rule.states == "part-of":
+            if rule.states == "part-of" and mine:
                 facts.units[link["from"]] = None
     by_id: dict[str, _Entry] = {}
-    for claim in scene.get("statements") or ():
+    for claim in statements:
+        mine = own is None or claim["id"] in own
         rule_ = STATES.get(str(claim.get("states")))
         about = claim.get("about")
         if rule_ is None or not about:
             continue
         if claim.get("status") == "suggested":
-            facts.waiting["statements"].append(claim)
+            if mine:
+                facts.waiting["statements"].append(claim)
             continue
         when = claim.get("when") or {}
         start, end = day_of(when.get("start")), day_of(when.get("end"))
@@ -135,10 +164,11 @@ def read_facts(scene: Mapping[str, Any]) -> Facts:
         )
         by_id[claim["id"]] = entry
         facts.claims[claim["id"]] = claim
-        facts.said.setdefault((rule_.states, about), []).append(entry)
-        if rule_.both and entry.target:
+        if drawn(about, claim):
+            facts.said.setdefault((rule_.states, about), []).append(entry)
+        if rule_.both and entry.target and drawn(entry.target, claim):
             facts.said.setdefault((rule_.states, entry.target), []).append(entry.toward(about))
-        if rule_.states == "part-of":
+        if rule_.states == "part-of" and mine:
             facts.units[about] = None
     for entry in by_id.values():
         assert entry.claim is not None and entry.statement is not None
@@ -388,11 +418,13 @@ def history_of(facts: Facts, states: str, subject: str) -> list[dict[str, Any]]:
 
 
 def name_at(facts: Facts, entity_id: str, day: int) -> str:
-    """What a thing was called that day: its label, unless a dated name says otherwise."""
+    """What a thing was called that day: its label, unless a dated name says otherwise. Nothing
+    for one that is not on the wall."""
+    entity = (facts.scene.get("entities") or {}).get(entity_id)
+    if entity is None:
+        return ""
     held = held_at(facts, "named", entity_id, day)
-    if held and held["target"]:
-        return str(held["target"])
-    return str(((facts.scene.get("entities") or {}).get(entity_id) or {}).get("label") or "")
+    return str((held or {}).get("target") or entity.get("label") or "")
 
 
 def tree_at(facts: Facts, day: int) -> tuple[dict[str, dict[str, Any]], dict[str, list[str]]]:

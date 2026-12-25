@@ -15,6 +15,11 @@ over the whole level, never one per unit, and nothing walks the entities the wal
 Past `MAX_ENTITIES` the answer stops and says `truncated`: units first, then who leads them,
 their bases and models, and the people of a unit last.
 
+**What is not on the wall still decides.** Somebody with no card may have taken a unit over since,
+and a wall that did not know would say the first still leads it. `beyond` holds what the case says
+of the things on the wall with those that are not, one step out and apart from the rest: it is
+read, never drawn, and never leaves with a wall that is sent.
+
 An id that was merged since is followed (`moved` says to what), and one that was deleted is
 left out: a wall naming either still opens.
 """
@@ -23,6 +28,7 @@ from __future__ import annotations
 
 import calendar
 import re
+from bisect import bisect_left
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
@@ -45,7 +51,7 @@ MAX_ASKED = 5000
 MAX_AROUND = 200
 
 PART_OF, MEMBER_OF, ASSOCIATED_WITH = link_engine.PART_OF, link_engine.MEMBER_OF, link_engine.ASSOCIATED_WITH
-LEADS, BASED_AT, PARENT_OF, PARTNER_OF = "leads", "based-at", "parent-of", "partner-of"
+LEADS, BASED_AT, PARENT_OF, PARTNER_OF, NAMED = "leads", "based-at", "parent-of", "partner-of", "named"
 #: What a claim says it of, and the other end of what it says.
 ABOUT, JOINS, AT = link_engine.ABOUT, "joins", link_engine.AT
 
@@ -158,10 +164,12 @@ class Reader:
             else:
                 self.links[link["id"]] = link
                 ties.append(link)
-        self._claims([ident for ident in dict.fromkeys(claims) if ident not in self.said])
+        self.take(claims)
         return ties
 
-    def _claims(self, ids: list[str]) -> None:
+    def take(self, claims: Iterable[str]) -> None:
+        """Read these claims with their ends, those already read left as they are."""
+        ids = [ident for ident in dict.fromkeys(claims) if ident not in self.said]
         for entity in self.case.entities_by_ids(ids):
             if entity["type"] == "claim":
                 self.said[entity["id"]] = Said(entity)
@@ -251,6 +259,58 @@ def _walk(reader: Reader, starts: list[str], types: list[str], step: Step, room:
     return reached, cut
 
 
+#: What a reader needs first of what is off the wall, when there is no room for all of it.
+_FIRST = {PART_OF: 0, LEADS: 1, "led-by": 1, BASED_AT: 2}
+#: What many things share. Who else is at a place, or has a model, is asked of a card put on the
+#: wall, not of one an order of battle brought to draw its units with.
+_SHARED = ("place", "equipment-type")
+#: The ties a thing has one of at a time, by what a statement of them states: the tie, and which
+#: end of it that thing is.
+_ONE = {entry.states: (entry.link, entry.subject) for entry in statement_engine.STATEMENT_TYPES if entry.one and entry.link and entry.subject}
+
+
+def _off(case: Case, reader: Reader, near: set[str], present: set[str], room: int) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]], list[Said], bool]:
+    """What is said of the things on the wall with those that are not: these by id, the ties and
+    the claims, and whether there was no room for all of them."""
+    links = [link for link in reader.links.values() if _reaches((link["from"], link["to"]), near, present)]
+    claims = [said for said in reader.said.values() if said.states and said.about and _reaches(ends_of(said), near, present)]
+    wanted: dict[str, None] = {}
+    rows = [(link["type"], (link["from"], link["to"])) for link in links] + [(said.states, ends_of(said)) for said in claims]
+    for _, ends in sorted(rows, key=lambda row: _FIRST.get(row[0], 3)):
+        wanted.update(dict.fromkeys(end for end in ends if end not in present))
+    taken = list(wanted)[:max(room, 0)]
+    entities = {row["id"]: row for row in case.entities_by_ids(taken)} if taken else {}
+    held = present.union(entities)
+    return (entities, [link for link in links if held.issuperset((link["from"], link["to"]))],
+            sorted((said for said in claims if held.issuperset(ends_of(said))), key=lambda one: one.filed), len(wanted) > len(taken))
+
+
+def _reaches(ends: tuple[str, ...], near: set[str], present: set[str]) -> bool:
+    return not present.issuperset(ends) and not near.isdisjoint(ends)
+
+
+def _since(case: Case, off: Mapping[str, Any], links: list[dict[str, Any]], claims: list[Said]) -> Reader:
+    """What tells whether a unit off the wall is still led by somebody on it, or still under or
+    based where the wall says: what else is said of that unit in the same words, and what each
+    of these is called. Whoever else that names is not read: it is another, and that is enough."""
+    asked = {(said.states, said.about[0]) for said in claims if said.states in _ONE and said.about[0] in off}
+    for states, (verb, end) in _ONE.items():
+        asked |= {(states, link[end]) for link in links if link["type"] == verb and link[end] in off}
+    later = Reader(case)
+    # only what is said *of* them: a place they are at may be one of a thousand's
+    later.take([link["from"] for link in case.links_touching(list(off), types=[ABOUT]) if link["to"] in off] if off else [])
+    had = {said.entity["id"] for said in claims}
+    later.said = {ident: said for ident, said in later.said.items() if ident not in had and said.about and _holds(said)
+                  and ((said.states, said.about[0]) in asked or said.states == NAMED)}
+    subjects = list({ident for _, ident in asked})
+    held = {link["id"] for link in links}
+    for link in case.links_touching(subjects, types=[verb for verb, _ in _ONE.values()]) if subjects else []:
+        if link["id"] not in held and status_of(link) == "confirmed" and counts(link) \
+                and any(link["type"] == verb and (states, link[end]) in asked for states, (verb, end) in _ONE.items()):
+            later.links[link["id"]] = link
+    return later
+
+
 def _moved(case: Case, ids: list[str]) -> dict[str, str]:
     return {old: str(row["id"]) for old, row in case.entity_redirects(ids).items()} if ids else {}
 
@@ -331,9 +391,13 @@ def scene(
         for ident in present.intersection(ends):
             outside.setdefault(ident, set()).update(other for other in ends if other not in present)
 
-    links = []
+    links: list[dict[str, Any]] = []
+    #: How many of the wall's own ties and statements come before one that is not of the wall: of
+    #: two as good, the last filed is the one read.
+    order: dict[str, int] = {}
     for link in reader.links.values():
         ends: tuple[str, ...] = (link["from"], link["to"])
+        order[link["id"]] = len(links)
         if present.issuperset(ends):
             links.append(tie_row(link))
         elif status_of(link) == "confirmed" and counts(link):
@@ -352,15 +416,37 @@ def scene(
     cites, against = rests_on(case, reader)
     shown = {said.entity["id"] for said in statements}
     cited = list(dict.fromkeys(ident for said in statements for ident in cites.get(said.entity["id"], ())))
-    sources = {row["id"]: row for row in case.entities_by_ids(cited)}
-    pictures = _pictures(case, list({**entities, **sources}.values()))
+
+    put = set(wanted)
+    near = {ident for ident in held if ident in put or entities[ident]["type"] not in _SHARED}
+    off, off_links, off_said, cut = _off(case, reader, near, present, limit - len(held))
+    truncated = truncated or cut
+    later = _since(case, off, off_links, off_said)
+    later_cites, later_against = rests_on(case, later)
+    filed = [said.filed for said in statements]
+    said_too = [*off_said, *sorted(later.said.values(), key=lambda one: one.filed)]
+    everywhere = shown.union(said.entity["id"] for said in said_too)
     proofs = _proofs(case, reader, held, cites)
+    cites, against = {**later_cites, **cites}, {**later_against, **against}
+    # one of the wall's own that denies one of these is given again here, saying so
+    denying = [said for said in statements if any(one in everywhere and one not in shown for one in against.get(said.entity["id"], ()))]
+    off_cited = [ident for ident in dict.fromkeys(ident for said in off_said for ident in cites.get(said.entity["id"], ())) if ident not in cited]
+
+    sources = {row["id"]: row for row in case.entities_by_ids([*cited, *off_cited])}
+    pictures = _pictures(case, list({**entities, **off, **sources}.values()))
     return {
         "entities": {ident: _card(entities[ident], pictures.get(ident), proofs.get(ident, 0)) for ident in held},
         "links": links,
         "statements": [statement_row(said, cites, against, shown) for said in statements],
         "sources": {ident: _source(sources[ident], pictures.get(ident)) for ident in cited if ident in sources},
         "outside": {ident: len(others) for ident, others in outside.items()},
+        "beyond": {
+            "entities": {ident: _card(row, pictures.get(ident), None) for ident, row in off.items()},
+            "links": [{**tie_row(link), "after": order.get(link["id"], len(links))} for link in [*off_links, *later.links.values()]],
+            "statements": [*(statement_row(said, cites, against, everywhere) for said in denying),
+                           *({**statement_row(said, cites, against, everywhere), "after": bisect_left(filed, said.filed)} for said in said_too)],
+            "sources": {ident: _source(sources[ident], pictures.get(ident)) for ident in off_cited if ident in sources},
+        },
         "moved": moved,
         "truncated": truncated,
     }
@@ -488,7 +574,8 @@ def _point(entity: dict[str, Any]) -> dict[str, float] | None:
     return {"lat": lat, "lon": lon} if -90 <= lat <= 90 and -180 <= lon <= 180 else None
 
 
-def _card(entity: dict[str, Any], picture: str | None, proofs: int) -> dict[str, Any]:
+def _card(entity: dict[str, Any], picture: str | None, proofs: int | None) -> dict[str, Any]:
+    """One entity as its card reads it, `proofs` None where nobody counted them."""
     return {
         "id": entity["id"],
         "type": entity["type"],

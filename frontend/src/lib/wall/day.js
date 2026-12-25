@@ -102,38 +102,82 @@ function pushTo(map, key, value) {
   else map.set(key, [value]);
 }
 
+/** The wall's rows with those from beyond it, each in its turn. One of the wall's given again takes its own place. */
+function threaded(own = [], far = []) {
+  if (!far.length) return own;
+  const ids = new Set(own.map((row) => row.id));
+  const again = new Map(far.filter((row) => ids.has(row.id)).map((row) => [row.id, row]));
+  const rest = far.filter((row) => !ids.has(row.id)).sort((a, b) => a.after - b.after);
+  const out = [];
+  let next = 0;
+  own.forEach((row, at) => {
+    while (rest[next]?.after <= at) out.push(rest[next++]);
+    out.push(again.get(row.id) ?? row);
+  });
+  return [...out, ...rest.slice(next)];
+}
+
 /**
  * The scene (`POST /walls/scene`) read once, ready to answer for any day.
+ *
+ * What it holds of things that are not on the wall (`beyond`) decides like the rest, for what is
+ * said of a thing on it: somebody with no card may have taken a unit over since. It adds nothing to
+ * draw: `scene`, `units` and `waiting` are the wall's own, and an answer may name a target the
+ * scene does not hold. `readKnown` has the names.
  *
  * `waiting` keeps what a program proposed and nobody confirmed; it is never part of an answer.
  * `claims` finds a statement by its id.
  */
 export function readFacts(scene) {
+  const { links = [], statements = [], beyond } = scene ?? {};
+  if (!beyond?.links.length && !beyond?.statements.length) return indexed(scene, links, statements);
+  const own = new Set([...links, ...statements].map((row) => row.id));
+  return indexed(scene, threaded(links, beyond.links), threaded(statements, beyond.statements), own);
+}
+
+/** The same with what is beyond the wall read as if it were on it, names and all: for a card and the gaps, which draw nothing. */
+export function readKnown(facts) {
+  const { beyond, ...scene } = facts.scene ?? {};
+  if (!beyond?.links.length && !beyond?.statements.length) return facts;
+  const whole = {
+    ...scene,
+    entities: { ...beyond.entities, ...scene.entities },
+    sources: { ...beyond.sources, ...scene.sources },
+    links: threaded(scene.links, beyond.links),
+    statements: threaded(scene.statements, beyond.statements),
+  };
+  return indexed(whole, whole.links, whole.statements);
+}
+
+/** `own` the ids of the wall's own rows, null when they all are. */
+function indexed(scene, links, statements, own = null) {
   const base = new Map();
   const said = new Map();
   const byId = new Map();
   const units = new Set();
   const waiting = { links: [], statements: [] };
   const ties = Object.entries(STATES).filter(([, rule]) => rule.link);
-  for (const link of scene?.links ?? []) {
+  const isOwn = (row) => !own || own.has(row.id);
+  const drawn = (id, row) => isOwn(row) || Boolean(scene.entities[id]);
+  for (const link of links) {
     if (link.status === 'suggested') {
-      waiting.links.push(link);
+      if (isOwn(link)) waiting.links.push(link);
       continue;
     }
     for (const [states, rule] of ties) {
       if (rule.link !== link.type) continue;
       const other = rule.subject === 'from' ? 'to' : 'from';
       const entry = { target: link[other], from: null, to: null, confidence: sureness(link.confidence), link: link.id, statement: null, value: wordsOf(states, link.nature) };
-      pushTo(base, keyOf(states, link[rule.subject]), entry);
-      if (rule.both) pushTo(base, keyOf(states, link[other]), { ...entry, target: link[rule.subject] });
-      if (states === 'part-of') units.add(link.from);
+      if (drawn(link[rule.subject], link)) pushTo(base, keyOf(states, link[rule.subject]), entry);
+      if (rule.both && drawn(link[other], link)) pushTo(base, keyOf(states, link[other]), { ...entry, target: link[rule.subject] });
+      if (states === 'part-of' && isOwn(link)) units.add(link.from);
     }
   }
-  for (const claim of scene?.statements ?? []) {
+  for (const claim of statements) {
     const rule = STATES[claim.states];
     if (!rule || !claim.about) continue;
     if (claim.status === 'suggested') {
-      waiting.statements.push(claim);
+      if (isOwn(claim)) waiting.statements.push(claim);
       continue;
     }
     const entry = {
@@ -148,9 +192,9 @@ export function readFacts(scene) {
       claim,
     };
     byId.set(claim.id, entry);
-    pushTo(said, keyOf(claim.states, claim.about), entry);
-    if (rule.both && entry.target) pushTo(said, keyOf(claim.states, entry.target), { ...entry, target: claim.about });
-    if (claim.states === 'part-of') units.add(claim.about);
+    if (drawn(claim.about, claim)) pushTo(said, keyOf(claim.states, claim.about), entry);
+    if (rule.both && entry.target && drawn(entry.target, claim)) pushTo(said, keyOf(claim.states, entry.target), { ...entry, target: claim.about });
+    if (claim.states === 'part-of' && isOwn(claim)) units.add(claim.about);
   }
   const against = new Map();
   for (const entry of byId.values()) {
@@ -321,9 +365,10 @@ export function historyOf(facts, states, subject) {
   return out.length > 1 && out[0].nothing ? out.slice(1) : out.filter((entry) => !entry.nothing || out.length > 1);
 }
 
-/** What a thing was called that day: its label, unless a dated name says otherwise. */
+/** What a thing was called that day: its label, unless a dated name says otherwise. Nothing for one that is not on the wall. */
 export function nameAt(facts, id, day) {
-  return heldAt(facts, 'named', id, day)?.target || facts.scene?.entities?.[id]?.label || '';
+  const entity = facts.scene?.entities?.[id];
+  return entity ? heldAt(facts, 'named', id, day)?.target || entity.label || '' : '';
 }
 
 /**

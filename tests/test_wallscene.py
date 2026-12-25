@@ -280,6 +280,117 @@ def test_pictures_are_the_small_ones(client, world):
     assert wallscene.scene(world.case, [bare])["entities"][bare]["picture"]
 
 
+# -- what the case says of the cards with things that have none ------------------------------
+
+
+def beyond(scene) -> tuple[set[str], set[str], set[str]]:
+    """What is off the wall, by name; the ties by their verb and ends; the statements by their label."""
+    far = scene["beyond"]
+    names = {ident: row["label"] for ident, row in {**far["entities"], **scene["entities"]}.items()}
+    return ({row["label"] for row in far["entities"].values()}, {f"{names.get(row['from'], '?')} {row['type']} {names.get(row['to'], '?')}" for row in far["links"]},
+            {row["label"] for row in far["statements"]})
+
+
+def test_what_is_said_of_a_card_with_things_that_have_none_is_told_apart(world):
+    world.add("organization", "12th", "41st", "3rd bn")
+    world.add("person", "Radko", "Oren", "Somebody proposed", "Nobody's")
+    world.add("place", "Sarne", "Kiln", lat=49.2, lon=31.4)
+    world.add("bookmark", "Post", "Other post", author="@witness")
+    world.tie("Radko", "leads", "12th")
+    world.tie("12th", "part-of", "41st")
+    world.tie("Oren", "associated-with", "Nobody's")  # two steps out: not read
+    world.say("Oren took over", "led-by", "12th", joins="Oren", when="2026-03-01", cites=["Post"])
+    world.say("based", "based-at", "12th", at="Sarne", when="2026-01-01")
+    world.say("seen", "seen-at", "Radko", at="Kiln", when="2026-03-02", cites=["Other post"])
+    world.say("a guess", "led-by", "12th", joins="Somebody proposed", status="suggested")
+    scene = world.scene(members=["12th", "Radko"])
+    assert world.names(scene) == {"12th", "Radko"} and scene["statements"] == [] and scene["sources"] == {}
+    names, ties, said = beyond(scene)
+    assert names == {"Oren", "41st", "Sarne", "Kiln", "Somebody proposed"}
+    assert ties == {"12th part-of 41st"}
+    assert said == {"Oren took over", "based", "seen", "a guess"}
+    assert {row["label"] for row in scene["beyond"]["sources"].values()} == {"Post", "Other post"}
+    # nothing is counted on what is not a card, and its place on the map is known: two sightings are compared on it
+    far = {row["label"]: row for row in scene["beyond"]["entities"].values()}
+    assert far["Oren"]["proofs"] is None and far["Kiln"]["point"] == {"lat": 49.2, "lon": 31.4}
+    # what the wall draws is what it was, and says how many things it does not show
+    assert scene["outside"] == {world.ids["12th"]: 3, world.ids["Radko"]: 1}
+
+
+def test_what_is_off_the_wall_is_told_in_its_turn_among_what_is_on_it(world):
+    """Of two answers as good, the last filed is read: `after` says how many of the wall's come first."""
+    world.add("organization", "12th", "41st", "7th")
+    world.add("person", "Radko", "Oren", "Mila")
+    world.say("one", "led-by", "12th", joins="Oren")
+    world.say("two", "led-by", "12th", joins="Radko")
+    world.say("three", "led-by", "12th", joins="Mila")
+    world.tie("12th", "part-of", "41st")
+    world.tie("12th", "part-of", "7th")
+    scene = world.scene(members=["12th", "Radko", "7th"])
+    assert [row["label"] for row in scene["statements"]] == ["two"]
+    # filed within one second, they are in the order of their ids: the one all three are read in
+    whole = world.scene(members=["12th", "Radko", "Oren", "Mila", "7th", "41st"])
+    order = [row["label"] for row in whole["statements"]]
+    assert [(row["label"], row["after"]) for row in scene["beyond"]["statements"]] == [
+        (label, int(order.index(label) > order.index("two"))) for label in order if label != "two"]
+    ties = [row["to"] for row in whole["links"]]
+    assert [row["after"] for row in scene["beyond"]["links"]] == [ties.index(world.ids["41st"])]
+
+
+def test_a_statement_of_the_wall_that_denies_one_off_it_says_so_there(world):
+    world.add("organization", "12th", "41st", "7th", "3rd bn")
+    world.say("under 7th", "part-of", "3rd bn", joins="7th")
+    world.say("under 41st", "part-of", "3rd bn", joins="41st", against=["under 7th"])
+    scene = world.scene(members=["3rd bn", "41st"])
+    (own,) = scene["statements"]
+    assert own["contradicts"] == []  # the wall names nothing it does not hold
+    again = {row["label"]: row for row in scene["beyond"]["statements"]}
+    assert again["under 41st"]["contradicts"] == [world.ids["under 7th"]] and "after" not in again["under 41st"]
+    assert again["under 7th"]["after"] == 0
+
+
+def test_a_unit_off_the_wall_says_whether_what_the_wall_says_of_it_still_holds(world):
+    world.add("organization", "7th", "41st", "12th")
+    world.add("person", "Radko", "Oren")
+    world.add("bookmark", "Post")
+    world.say("Radko led it", "led-by", "7th", joins="Radko", when="2026-01-01")
+    world.say("then Oren", "led-by", "7th", joins="Oren", when="2026-03-01", cites=["Post"])
+    world.say("renamed", "named", "7th", value="7th Guards", when="2026-02-01")
+    world.say("moved", "part-of", "7th", joins="12th", when="2026-03-01")  # nothing on the wall says what it is under
+    scene = world.scene(members=["Radko"])
+    names, _, said = beyond(scene)
+    assert said == {"Radko led it", "then Oren", "renamed"}
+    # somebody else leads it: who is not this wall's to name
+    assert names == {"7th"} and scene["beyond"]["sources"] == {}
+
+
+def test_who_else_is_at_a_place_is_asked_only_of_a_place_put_on_the_wall(world):
+    world.add("organization", "Army", "12th", "Other")
+    world.add("place", "Sarne")
+    world.add("equipment-type", "T-72B3")
+    world.tie("12th", "part-of", "Army")
+    world.tie("12th", "based-at", "Sarne")
+    world.tie("Other", "based-at", "Sarne")
+    world.say("has", "equipped-with", "12th", joins="T-72B3", count=3)
+    world.say("so has", "equipped-with", "Other", joins="T-72B3", count=3)
+    assert beyond(world.scene(roots=["Army"])) == (set(), set(), set())
+    assert beyond(world.scene(members=["Sarne"], roots=["Army"]))[0] == {"Other"}
+
+
+def test_the_bound_is_one_for_what_is_on_the_wall_and_off_it(world):
+    world.add("organization", "12th")
+    world.add("person", *(f"soldier {n}" for n in range(6)), "Radko")
+    for n in range(6):
+        world.tie(f"soldier {n}", "member-of", "12th")
+    world.tie("Radko", "leads", "12th")
+    scene = world.scene(members=["12th"], limit=3)
+    # who leads it before who serves in it, whichever was filed first
+    assert scene["truncated"] is True and len(scene["beyond"]["entities"]) == 2 and "Radko" in beyond(scene)[0]
+    assert world.scene(members=["12th"], limit=8)["truncated"] is False
+    full = world.scene(members=["12th"], limit=1)
+    assert full["truncated"] is True and full["beyond"]["entities"] == {} and full["beyond"]["links"] == []
+
+
 # -- bounds, the list, one entity's own ties ----------------------------------------------
 
 
@@ -384,5 +495,9 @@ def test_the_answer_holds_every_field_the_browser_reads(world):
     assert set(fixture["statements"][0]) <= set(scene["statements"][0])
     assert set(next(iter(fixture["entities"].values()))) <= set(next(iter(scene["entities"].values())))
     assert set(fixture["statements"][0]["when"]) == set(scene["statements"][0]["when"])
+    assert set(scene) == {"entities", "links", "statements", "sources", "outside", "beyond", "moved", "truncated"}
+    far = world.scene(members=["12th"])["beyond"]
+    assert set(far) == set(fixture["beyond"]) == {"entities", "links", "statements", "sources"}
+    assert set(fixture["beyond"]["links"][0]) <= set(far["links"][0]) and set(fixture["beyond"]["statements"][0]) <= set(far["statements"][0])
     asked = re.search(r"export function sceneAsk.*?return \{(.*?)\};", (FRONT / "spec.js").read_text(encoding="utf-8"), re.S)
     assert asked and set(re.findall(r"(\w+):", asked.group(1))) == {"members", "roots", "family"}

@@ -223,6 +223,20 @@
     "label": "6th Battalion",
     "attrs": {},
     "status": "confirmed"
+   },
+   "bn21": {
+    "type": "organization",
+    "label": "21st Battalion",
+    "attrs": {
+     "echelon": "battalion"
+    },
+    "status": "confirmed"
+   },
+   "ilka": {
+    "type": "person",
+    "label": "Ilka Moran",
+    "attrs": {},
+    "status": "confirmed"
    }
   },
   "links": [
@@ -1552,8 +1566,220 @@
      "s53"
     ],
     "status": "confirmed"
+   },
+   {
+    "id": "s55",
+    "label": "s55",
+    "states": "led-by",
+    "about": "bn21",
+    "joins": "ilka",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-01-10",
+     "start": "2026-01-10",
+     "end": null,
+     "approx": false
+    },
+    "confidence": null,
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s56",
+    "label": "s56",
+    "states": "led-by",
+    "about": "bn21",
+    "joins": "ilka",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-06-01",
+     "start": "2026-06-01",
+     "end": null,
+     "approx": false
+    },
+    "confidence": null,
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s57",
+    "label": "s57",
+    "states": "member-of",
+    "about": "ilka",
+    "joins": "bn21",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-01-10",
+     "start": "2026-01-10",
+     "end": null,
+     "approx": false
+    },
+    "confidence": "possible",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
    }
-  ]
+  ],
+  "beyond": {
+   "entities": {
+    "tarn": {
+     "type": "person",
+     "label": "Vale Tarn",
+     "attrs": {},
+     "status": "confirmed"
+    },
+    "b30": {
+     "type": "organization",
+     "label": "30th Brigade",
+     "attrs": {},
+     "status": "confirmed"
+    },
+    "ford": {
+     "type": "place",
+     "label": "Ford",
+     "attrs": {},
+     "status": "confirmed"
+    }
+   },
+   "links": [
+    {
+     "id": "l90",
+     "type": "part-of",
+     "from": "bn21",
+     "to": "b30",
+     "confidence": null,
+     "nature": null,
+     "status": "confirmed",
+     "after": 0
+    }
+   ],
+   "statements": [
+    {
+     "id": "s90",
+     "label": "s90",
+     "states": "led-by",
+     "about": "bn21",
+     "joins": "tarn",
+     "at": null,
+     "value": null,
+     "when": {
+      "raw": "2026-04-01",
+      "start": "2026-04-01",
+      "end": null,
+      "approx": false
+     },
+     "confidence": null,
+     "count": null,
+     "condition": null,
+     "cites": [],
+     "contradicts": [],
+     "status": "confirmed",
+     "after": 57
+    },
+    {
+     "id": "s91",
+     "label": "s91",
+     "states": "led-by",
+     "about": "bn21",
+     "joins": "tarn",
+     "at": null,
+     "value": null,
+     "when": {
+      "raw": "2026-06-01",
+      "start": "2026-06-01",
+      "end": null,
+      "approx": false
+     },
+     "confidence": null,
+     "count": null,
+     "condition": null,
+     "cites": [],
+     "contradicts": [],
+     "status": "confirmed",
+     "after": 55
+    },
+    {
+     "id": "s92",
+     "label": "s92",
+     "states": "member-of",
+     "about": "ilka",
+     "joins": "b30",
+     "at": null,
+     "value": null,
+     "when": {
+      "raw": "2026-02-01",
+      "start": "2026-02-01",
+      "end": null,
+      "approx": false
+     },
+     "confidence": "probable",
+     "count": null,
+     "condition": null,
+     "cites": [],
+     "contradicts": [
+      "s57"
+     ],
+     "status": "confirmed",
+     "after": 57
+    },
+    {
+     "id": "s93",
+     "label": "s93",
+     "states": "seen-at",
+     "about": "ilka",
+     "joins": null,
+     "at": "ford",
+     "value": null,
+     "when": {
+      "raw": "2026-05-02",
+      "start": "2026-05-02",
+      "end": null,
+      "approx": false
+     },
+     "confidence": null,
+     "count": null,
+     "condition": null,
+     "cites": [],
+     "contradicts": [],
+     "status": "confirmed",
+     "after": 57
+    },
+    {
+     "id": "s94",
+     "label": "s94",
+     "states": "led-by",
+     "about": "b30",
+     "joins": "ilka",
+     "at": null,
+     "value": null,
+     "when": {
+      "raw": "2026-05-02",
+      "start": "2026-05-02",
+      "end": null,
+      "approx": false
+     },
+     "confidence": null,
+     "count": null,
+     "condition": null,
+     "cites": [],
+     "contradicts": [],
+     "status": "confirmed",
+     "after": 57
+    }
+   ],
+   "sources": {}
+  }
  },
  "held": [
   {
@@ -1820,6 +2046,45 @@
    "rivals": [
     "s54"
    ]
+  },
+  {
+   "why": "who is not on the wall still took over",
+   "states": "led-by",
+   "subject": "bn21",
+   "day": "2026-03-31",
+   "target": "ilka",
+   "statement": "s55"
+  },
+  {
+   "states": "led-by",
+   "subject": "bn21",
+   "day": "2026-04-01",
+   "target": "tarn",
+   "statement": "s90",
+   "disputed": false
+  },
+  {
+   "why": "of one day and as sure, the last filed, on the wall or not",
+   "states": "led-by",
+   "subject": "bn21",
+   "day": "2026-06-01",
+   "target": "ilka",
+   "statement": "s56",
+   "disputed": true
+  },
+  {
+   "states": "part-of",
+   "subject": "bn21",
+   "day": "2026-04-01",
+   "target": "b30",
+   "link": "l90"
+  },
+  {
+   "why": "what is said of a thing that is not on the wall is not read",
+   "states": "led-by",
+   "subject": "b30",
+   "day": "2026-05-02",
+   "held": null
   }
  ],
  "all": [
@@ -1974,6 +2239,15 @@
    "subject": "pavel",
    "day": "2026-03-15",
    "targets": []
+  },
+  {
+   "why": "a surer one denies it, on the wall or not",
+   "states": "member-of",
+   "subject": "ilka",
+   "day": "2026-03-01",
+   "targets": [
+    "b30"
+   ]
   }
  ],
  "kit": [
@@ -2307,6 +2581,19 @@
      "2026-03-13",
      null,
      "2026-03-13",
+     false
+    ]
+   ]
+  },
+  {
+   "why": "a place that is not on the wall",
+   "subject": "ilka",
+   "rows": [
+    [
+     "ford",
+     "2026-05-02",
+     null,
+     "2026-05-02",
      false
     ]
    ]

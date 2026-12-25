@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import fixture from './day.fixture.json';
-import { STATES, dayOf, endAt, heldAll, heldAt, historyOf, isoOf, kitAt, nameAt, placesAt, readFacts, sightingsOf, sureness, today, treeAt, turnsOf } from './day.js';
+import { STATES, dayOf, endAt, heldAll, heldAt, historyOf, isoOf, kitAt, nameAt, placesAt, readFacts, readKnown, sightingsOf, sureness, today, treeAt, turnsOf } from './day.js';
 
 const facts = readFacts(fixture.scene);
 const sorted = (list) => [...list].sort();
@@ -91,5 +91,37 @@ describe('what a day needs beside the ties', () => {
 
   it('knows where every kind of statement keeps its other end', () => {
     expect(Object.values(STATES).every((rule) => ['joins', 'at', 'value'].includes(rule.target))).toBe(true);
+  });
+});
+
+describe('what the case says of a thing with others that have no card', () => {
+  const known = readKnown(facts);
+  const may = dayOf('2026-05-10');
+
+  it('decides, and adds nothing to draw', () => {
+    expect(facts.scene).toBe(fixture.scene);
+    const alone = readFacts({ ...fixture.scene, beyond: undefined });
+    expect([sorted(facts.units), facts.waiting]).toEqual([sorted(alone.units), alone.waiting]);
+    expect(turnsOf(facts)).toEqual(turnsOf(alone));
+    expect(heldAt(alone, 'led-by', 'bn21', may).target).toBe('ilka');
+    expect(heldAt(facts, 'led-by', 'bn21', may).target).toBe('tarn');
+    // nor a name, nor anything of what is only out there
+    expect(nameAt(facts, 'tarn', may)).toBe('');
+    expect(heldAt(facts, 'led-by', 'b30', may)).toBeNull();
+  });
+
+  it('is read by name for a card, each answer the same', () => {
+    expect(nameAt(known, 'tarn', may)).toBe('Vale Tarn');
+    for (const ask of fixture.held.filter(({ subject }) => facts.scene.entities[subject])) expect(heldAt(known, ask.states, ask.subject, dayOf(ask.day))?.target).toBe(heldAt(facts, ask.states, ask.subject, dayOf(ask.day))?.target);
+    // what somebody on the wall leads out there is theirs to say
+    expect(heldAt(known, 'led-by', 'b30', may).target).toBe('ilka');
+    expect(known.scene.statements.map((claim) => claim.id)).toEqual(expect.arrayContaining(['s57', 's92']));
+    expect(new Set(known.scene.statements.map((claim) => claim.id)).size).toBe(known.scene.statements.length);
+  });
+
+  it('is the wall itself where nothing is', () => {
+    const alone = readFacts({ ...fixture.scene, beyond: { entities: {}, links: [], statements: [], sources: {} } });
+    expect(readKnown(alone)).toBe(alone);
+    expect(readKnown(readFacts(null)).scene).toBeNull();
   });
 });
