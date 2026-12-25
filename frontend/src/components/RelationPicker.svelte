@@ -22,6 +22,7 @@
   import { entityLabel, loadEntityTypes } from '../lib/entityTypes.svelte.js';
   import { entityIcon } from '../lib/entityIcon.js';
   import Icon from './Icon.svelte';
+  import RelationWords from './RelationWords.svelte';
   import SearchInput from './SearchInput.svelte';
 
   let {
@@ -34,7 +35,7 @@
     busy = false,
     oncommit = null,
     oncancel = null,
-    value = $bindable(null), // { entityId, label, entityType, type, direction } | null
+    value = $bindable(null), // { entityId, label, entityType, type, direction, nature } | null
   } = $props();
 
   const FETCH = 500; // one bounded catalog page, displayed inside the scroll area
@@ -158,7 +159,7 @@
     const picked = options.find(
       (option) => `${option.type}:${option.direction}` === event.currentTarget.value
     );
-    if (picked) value = { ...value, type: picked.type, direction: picked.direction };
+    if (picked) value = { ...value, type: picked.type, direction: picked.direction, nature: '' };
   }
 
   function cancel() {
@@ -218,6 +219,14 @@
           <Icon name="x" size={12} />
         </button>
       </div>
+      <!-- what kind of tie, where the verb takes a word: a couple is married, or engaged -->
+      <RelationWords
+        type={value.type}
+        subjectType={value.direction === 'in' ? value.entityType : (subject?.type ?? subjectType)}
+        value={value.nature ?? ''}
+        live
+        onset={(nature) => (value = { ...value, nature })}
+      />
       {#if expanded}
         <div class="composer-actions">
           <button class="btn btn-ghost btn-sm" onclick={cancel}>Cancel</button>

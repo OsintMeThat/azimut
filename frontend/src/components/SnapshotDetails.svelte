@@ -92,7 +92,7 @@
         {#each relations as relation (relation.id)}
           {@const otherId = relation.from === entity.id ? relation.to : relation.from}
           <li>
-            <span>{relation.from === entity.id ? relationVerb(relation.type) : 'linked from'}</span>
+            <span>{relation.from === entity.id ? relationVerb(relation.type, relation.nature) : 'linked from'}</span>
             <strong>{byId.get(otherId)?.label ?? otherId}</strong>
           </li>
         {/each}

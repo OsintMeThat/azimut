@@ -765,7 +765,7 @@ describe('drawing on canvas', () => {
   it('writes the verb along the edges under the eye, with the arrow, not against it', () => {
     expect(source).toContain('function styleVerb');
     expect(source).toContain('function lineReads(link)');
-    expect(source).toContain('const verb = relationVerb(link.type)');
+    expect(source).toContain('const verb = relationVerb(link.type, link.nature)');
   });
 
   it('writes what kind of tie on the line, not a panel away', () => {
@@ -1392,7 +1392,7 @@ describe('an edge is a thing to read and to rule on', () => {
 
   it('reads the chosen edge in the panel the nodes use', () => {
     expect(source).toContain('const chosenEdge = $derived(');
-    expect(source).toContain('{relationVerb(chosenEdge.type)}');
+    expect(source).toContain('{relationVerb(chosenEdge.type, chosenEdge.nature)}');
   });
 
   it('rules on a proposal from the picture', () => {
@@ -1657,7 +1657,7 @@ describe('one finding on the ground is one arrow', () => {
   });
 
   it('hands back what it absorbed through the one mechanism for it', () => {
-    expect(source).toContain('const back = link.folded?.open ?? link.merged?.open ?? []');
+    expect(source).toContain('const back = link.folded?.open ?? link.merged?.open ?? link.statements?.open ?? []');
     expect(source).toContain('Show the {chosenEdge.merged.open.length}');
     expect(source).toContain('Stands for {chosenEdge.merged.sources} more, all the same material.');
   });

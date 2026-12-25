@@ -17,6 +17,10 @@
     relationType,
     label,
     hint = '',
+    /** Narrow the connector to these kinds, for a tie that takes fewer. */
+    types = null,
+    /** One target at a time: picking another takes its place. */
+    single = false,
     selected = $bindable([]),
     locked = [],
   } = $props();
@@ -36,11 +40,14 @@
         )
       )
       .map((entry) => entry.type)
+      .filter((type) => !types || types.includes(type))
   );
 
   function add(entity) {
     if (!selectedIds.has(entity.id) && !lockedIds.has(entity.id)) {
-      selected = [...selected, { id: entity.id, label: entity.label, type: entity.type, attrs: entity.attrs }];
+      const picked = { id: entity.id, label: entity.label, type: entity.type, attrs: entity.attrs };
+      selected = single ? [picked] : [...selected, picked];
+      if (single) open = false;
     }
   }
 
@@ -56,7 +63,7 @@
       {#if hint}<p>{hint}</p>{/if}
     </div>
     <button class="btn btn-ghost btn-sm" class:on={open} aria-expanded={open} onclick={() => (open = !open)}>
-      <Icon name={open ? 'x' : 'plus'} size={12} /> {open ? 'Close' : 'Add'}
+      <Icon name={open ? 'x' : 'plus'} size={12} /> {open ? 'Close' : single && selected.length ? 'Change' : 'Add'}
     </button>
   </div>
 

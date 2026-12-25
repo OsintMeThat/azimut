@@ -42,7 +42,8 @@ describe('Claim connections', () => {
   it('stores the connector through the shared relation contract', () => {
     expect(editor).toContain('await saveRelation(caseId, claim.id, choice)');
     expect(editor).toContain('api.del(`/api/cases/${caseId}/links/${link.id}`)');
-    expect(editor).not.toContain('api.patch');
+    // the one patch is of the Claim, for the two ends of a tie it states
+    expect(editor.match(/api\.patch\([^,]*/g)).toEqual(['api.patch(`/api/cases/${caseId}/timeline/claims/${claim.id}`']);
   });
 
   it('never reads a rating off a Claim connector', () => {

@@ -1,11 +1,16 @@
 <script>
   import { api } from '../lib/api.js';
-  import { retractionWarning, saveRelation } from '../lib/relations.svelte.js';
+  import {
+    loadRelationTypes, retractionWarning, saveRelation, statementKind, statementReading, statementType,
+  } from '../lib/relations.svelte.js';
   import { toast } from '../lib/state.svelte.js';
   import { entityIcon } from '../lib/entityIcon.js';
   import ConfirmDialog from './ConfirmDialog.svelte';
+  import EntityFinder from './EntityFinder.svelte';
   import Icon from './Icon.svelte';
   import RelationPicker from './RelationPicker.svelte';
+
+  loadRelationTypes();
 
   let {
     caseId,
@@ -39,6 +44,53 @@
     },
     { type: 'contradicts', label: 'Contradictions', add: 'Add contradiction' },
   ];
+
+  /**
+   * A dated tie: the Claim says one thing of one subject, so its two ends are read as the
+   * sentence they make rather than under Subjects and Location (`engine/statements.py`).
+   * Neither is taken off alone, or *is part of 41st Brigade* would read as under nobody:
+   * the other end is changed in one press, and the tie is dropped as one.
+   */
+  const states = $derived(claim.attrs?.states || '');
+  const tie = $derived(states ? statementType(states) : null);
+  const endOf = (type) => relations.find((row) => row.link.type === type && row.direction === 'out')?.entity ?? null;
+  const subject = $derived(states ? endOf('about') : null);
+  const other = $derived(tie && tie.target !== 'value' ? endOf(tie.target) : null);
+  const form = $derived(statementKind(states, claim.attrs?.value) ?? tie);
+  /** The sentence it makes, unless the claim is already called that. */
+  const reads = $derived.by(() => {
+    if (!tie || !subject) return '';
+    const said = statementReading(
+      states, subject.label, tie.target === 'value' ? claim.attrs?.value : other?.label, claim.attrs
+    );
+    return said === claim.label ? '' : said;
+  });
+  const groups = $derived(
+    GROUPS.filter((group) => !states || (group.type !== 'about' && group.type !== tie?.target))
+  );
+  let changing = $state(false);
+
+  /** Restate the tie on its Claim, whole: the route takes both ends at once. */
+  async function restate(patch) {
+    if (busy) return;
+    busy = true;
+    try {
+      await api.patch(`/api/cases/${caseId}/timeline/claims/${claim.id}`, patch);
+      changing = false;
+      await onchanged?.();
+    } catch (error) {
+      toast(error.message, 'danger');
+    } finally {
+      busy = false;
+    }
+  }
+
+  /** An ordinary Claim again: its words, dates and sources stay, and what it was about and
+   *  its other end are both its subjects. A place it was stated of stays its place. */
+  function untie() {
+    const about = [subject, tie?.target === 'joins' ? other : null].filter(Boolean).map((end) => end.id);
+    return restate({ states: null, value: null, about, joins: [] });
+  }
 
   let adding = $state(null);
   let busy = $state(false);
@@ -94,7 +146,49 @@
 </script>
 
 <div class="claim-connections">
-  {#each GROUPS as group (`${group.type}:${group.way ?? 'both'}`)}
+  {#if tie && subject}
+    <section class="claim-group">
+      <div class="claim-head">
+        <h4 title="What this claim states of its subject, from its date on">States</h4>
+        <button class="btn btn-ghost btn-sm add" disabled={busy} onclick={untie}
+          title="Keep the claim and its sources, and stop reading it as a dated tie">Untie</button>
+      </div>
+      {#if reads}<p class="reads">{reads}</p>{/if}
+      <div class="claim-items">
+        {#each [subject, other].filter(Boolean) as end (end.id)}
+          <div class="claim-item">
+            <button class="claim-target" onclick={() => onwalk?.(end)}>
+              <Icon name={entityIcon(end)} size={12} />
+              <span>{end.label}</span>
+            </button>
+            {#if end === other}
+              <button class="btn btn-ghost btn-sm add" class:on={changing} disabled={busy}
+                onclick={() => (changing = !changing)}>Change</button>
+              {#if form.one && !claim.attrs?.ends}
+                <button class="btn btn-ghost btn-sm remove" disabled={busy}
+                  title={`From that day, it ${form.none}`} onclick={() => restate({ [tie.target]: [] })}><Icon name="x" size={12} /></button>
+              {/if}
+            {/if}
+          </div>
+        {/each}
+        {#if !other && tie.target !== 'value'}
+          <button class="btn btn-ghost btn-sm add" class:on={changing} disabled={busy}
+            onclick={() => (changing = !changing)}>Name its other end</button>
+        {/if}
+      </div>
+      {#if changing}
+        <EntityFinder
+          {caseId}
+          types={tie.to}
+          exclude={[subject.id, other?.id].filter(Boolean)}
+          label={`Find what it ${form.label}`}
+          onpick={(end) => restate({ [tie.target]: [end.id] })}
+          onclose={() => (changing = false)}
+        />
+      {/if}
+    </section>
+  {/if}
+  {#each groups as group (`${group.type}:${group.way ?? 'both'}`)}
     {@const items = rows(group)}
     <!-- A reading nobody can add to is worth a heading only once it holds something:
          an empty "Supports" on every statement would be a permanent blank. -->
@@ -189,6 +283,11 @@
   }
   .add.on {
     color: var(--accent);
+  }
+  .reads {
+    margin: 0 0 4px;
+    color: var(--text-1);
+    font-size: var(--fs-sm);
   }
   .claim-items {
     display: grid;

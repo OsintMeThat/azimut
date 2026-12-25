@@ -34,6 +34,8 @@
    */
   const shown = $derived(withHeadings(fields.filter((field) => {
     if (exclude.includes(field.key) || paired(field)) return false;
+    // `form: false` is a field edited beside the entity's connections (`Attr.form`).
+    if (field.form === false) return false;
     if (field.editable === false) return values?.[field.key] != null && values[field.key] !== '';
     return field.kind !== 'geojson' || values?.[field.key];
   })));

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from '../lib/api.js';
   import { entityFields, entityLabel } from '../lib/entityTypes.svelte.js';
+  import { relationVerb } from '../lib/relations.svelte.js';
   import EntityFinder from './EntityFinder.svelte';
   import Modal from './Modal.svelte';
 
@@ -91,7 +92,7 @@
         </ul>
         {#if preview.refused?.length}
           <div class="error" role="alert">These relations prevent the merge:
-            <ul>{#each preview.refused as link}<li>{link.type}: {link.reason}</li>{/each}</ul>
+            <ul>{#each preview.refused as link}<li>{link.claim ? `“${link.claim}”` : relationVerb(link.type)}: {link.reason}</li>{/each}</ul>
           </div>
         {/if}
         <p class="hint">Undo remains available in Details until this case is exported and imported as a bundle.</p>

@@ -135,7 +135,7 @@
       </select>
     </label>
     <small class="format-hint">
-      {TEMPORAL_FORMATS.find((format) => format.value === state.mode)?.hint}{#if !rawValue}. Left empty, the claim waits in Undated{/if}
+      {TEMPORAL_FORMATS.find((format) => format.value === state.mode)?.hint}{#if !rawValue && onzonechange}. Left empty, the claim waits in Undated{/if}
     </small>
   </div>
 

@@ -152,6 +152,9 @@ describe('Timeline workspace', () => {
     expect(source).toContain('{#if selected}\n    <aside class="inspector">');
     expect(source).not.toContain('Select an entry');
     expect(source).toContain('inspectorConnections.cites');
+    // a dated tie names its other end, under the words that join the two
+    expect(source).toContain('inspectorConnections.joins.length');
+    expect(source).toContain('statementWords(selected.states, selected)');
     // a file's date is corrected once, under the date, not a second time in the footer
     expect(source).not.toContain('>Add correction</button>');
     expect(source).toContain("openEditor(null, selected?.raw ?? '', {");

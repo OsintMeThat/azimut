@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { relationTypes as ontologyVocabulary } from '../../e2e/app.fixture.js';
+import { relationTypes as ontologyVocabulary, statementTypes } from '../../e2e/app.fixture.js';
+import sentences from './statementReading.fixture.json';
 // This instance is never given a registry, so it is also the "before the fetch
 // lands" case: every surface renders against an empty vocabulary at first paint.
 import {
@@ -110,10 +111,11 @@ describe('the relation vocabulary', () => {
       relations.loadRelationTypes(),
       relations.loadRelationTypes(),
     ]);
-    // two routes, read together once: the vocabulary and the levels an edge may hold
-    expect(get).toHaveBeenCalledTimes(2);
+    // read together once: the vocabulary, the levels an edge may hold, and what a claim states
+    expect(get).toHaveBeenCalledTimes(3);
     expect(get).toHaveBeenCalledWith('/api/cases/relation-types');
     expect(get).toHaveBeenCalledWith('/api/cases/confidence-levels');
+    expect(get).toHaveBeenCalledWith('/api/cases/statement-types');
   });
 
   it('leaves a surface usable before the fetch lands', () => {
@@ -489,5 +491,79 @@ describe('directed and media-aware endpoints', () => {
     expect(stated.detail).toContain('Nothing holds a removed edge');
 
     expect(relations.retractionWarning({}, 'mention').title).toBe('Remove this mention?');
+  });
+});
+
+describe('what a claim may state between two things', () => {
+  let ties;
+  beforeEach(async () => {
+    vi.resetModules();
+    get.mockImplementation(async (url) => (url.endsWith('/statement-types') ? statementTypes : []));
+    ties = await import('./relations.svelte.js');
+    await ties.loadRelationTypes();
+  });
+
+  it('offers the ties of a type, and reads one as a sentence', () => {
+    expect(ties.statementTypes('person').map((entry) => entry.states)).toEqual([
+      'based-at', 'seen-at', 'named', 'member-of', 'parent-of', 'partner-of', 'associated-with', 'owns', 'uses',
+    ]);
+    expect(ties.statementTypes('place')).toEqual([]);
+    expect(ties.statementReading('unheard-of', 'a', 'b')).toBe('');
+  });
+
+  it.each(sentences.rows)('reads "$reads"', (row) => {
+    const { states, subject, other, reads, ...said } = row;
+    expect(ties.statementReading(states, subject, other, said)).toBe(reads);
+  });
+
+  it('gives the words between two ends, for a heading', () => {
+    expect(ties.statementWords('based-at', { value: 'home', ends: true })).toBe('stopped living at');
+    expect(ties.statementWords('part-of')).toBe('is part of');
+    expect(ties.statementWords('seen-at', { ends: true })).toBe('was seen at');
+    expect(ties.statementWords(undefined, {})).toBe('');
+  });
+
+  it('offers a home, a workplace and a site by name, each to whoever has one', () => {
+    const offered = (type) => ties.statementChoices(type).filter((entry) => entry.states.endsWith('-at'))
+      .map(({ key, name, value }) => [key, name, value]);
+    expect(offered('person')).toEqual([
+      ['based-at', 'is based at', ''], ['based-at:home', 'lives at', 'home'],
+      ['based-at:work', 'works at', 'work'], ['seen-at', 'was seen at', ''],
+    ]);
+    expect(offered('organization').map(([key]) => key)).toEqual(['based-at', 'based-at:site', 'seen-at']);
+    expect(offered('vehicle').map(([key]) => key)).toEqual(['based-at', 'seen-at']);
+  });
+
+  it('gives the graph the words of a tie no relation says', () => {
+    expect(ties.relationVerb('equipped-with')).toBe('is equipped with');
+    // and from the other end: the brigade it was merged into took it in
+    expect(ties.relationReading('ended', 'in')).toBe('took in');
+    expect(ties.relationReading('ended', 'out')).toBe('was merged into');
+    expect(ties.relationReading('equipped-with', 'in')).toBe('equips');
+    expect(ties.relationReading('derived-from', 'in')).toBe('is the source of');
+    expect(ties.relationReading('unheard-of', 'in')).toBe('unheard-of');
+  });
+
+  it('says what a place is to somebody in the verb itself, from a closed list', async () => {
+    vi.resetModules();
+    get.mockImplementation(async (url) => (url.endsWith('/relation-types') ? ontologyVocabulary : []));
+    const { loadRelationTypes, relationQualifiers, relationKind, relationVerb } = await import('./relations.svelte.js');
+    await loadRelationTypes();
+    expect(relationVerb('based-at')).toBe('is based at');
+    expect(relationVerb('based-at', 'home')).toBe('lives at');
+    expect(relationVerb('member-of', 'accountant')).toBe('is a member of');
+    expect(relationKind('member-of', 'accountant')).toBeNull();
+    expect(relationQualifiers('based-at', 'organization').map((kind) => kind.name)).toEqual(['Base', 'Site']);
+    expect(relationQualifiers('member-of', 'person')).toEqual([]);
+  });
+});
+
+describe('a relation filed with what kind of tie it is', () => {
+  it('sends the kind with it, and nothing when there is none', async () => {
+    const choice = { entityId: 'b', type: 'partner-of', direction: 'out' };
+    await relations.saveRelation('case-1', 'a', { ...choice, nature: 'married' });
+    expect(post).toHaveBeenLastCalledWith('/api/cases/case-1/links', { from_id: 'a', to_id: 'b', type: 'partner-of', nature: 'married' });
+    await relations.saveRelation('case-1', 'a', { ...choice, nature: '' });
+    expect(post).toHaveBeenLastCalledWith('/api/cases/case-1/links', { from_id: 'a', to_id: 'b', type: 'partner-of' });
   });
 });

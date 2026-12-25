@@ -11,6 +11,7 @@
   import { closeOnOutsidePointer } from '../lib/dismiss.js';
   import { caseState, reloadCase, toast, uiState } from '../lib/state.svelte.js';
   import { entityLabel, entityTypes, loadEntityTypes } from '../lib/entityTypes.svelte.js';
+  import { loadRelationTypes, statementType, statementWords } from '../lib/relations.svelte.js';
   import {
     MARKS,
     TIMELINE_CATEGORIES,
@@ -107,6 +108,7 @@
 
   const PAGE = 200;
   loadEntityTypes();
+  loadRelationTypes();
   let trackSpecs = $state(defaultTimelineTracks());
   let trackPages = $state({});
   let groupBy = $state('none');
@@ -370,9 +372,10 @@
   const onClock = $derived(instantOnClock(selected));
   const selectedTrack = $derived(trackSpecs.find((track) => track.id === selectedTrackId) ?? null);
   const inspectorConnections = $derived.by(() => {
-    const grouped = { about: [], at: [], cites: [] };
+    const grouped = { about: [], joins: [], at: [], cites: [] };
     if (snapshotReading && selected) {
       grouped.about = selected.subject_entities ?? [];
+      grouped.joins = selected.joined_entities ?? [];
       grouped.at = selected.place_entities ?? [];
       grouped.cites = selected.source_entities ?? [];
       return grouped;
@@ -2790,8 +2793,13 @@
                 <h3>About</h3>
                 {#each inspectorConnections.about as entry (entry.id)}<button disabled={snapshotReading} onclick={() => (detailsId = entry.id)}><span>{entry.label}</span><small>{entry.type}</small><Icon name="arrowRight" size={11} /></button>{/each}
               {/if}
+              <!-- a dated tie: its other end under the words that join them -->
+              {#if inspectorConnections.joins.length}
+                <h3>{statementWords(selected.states, selected) || 'Tied to'}</h3>
+                {#each inspectorConnections.joins as entry (entry.id)}<button disabled={snapshotReading} onclick={() => (detailsId = entry.id)}><span>{entry.label}</span><small>{entry.type}</small><Icon name="arrowRight" size={11} /></button>{/each}
+              {/if}
               {#if inspectorConnections.at.length}
-                <h3>Place</h3>
+                <h3>{(statementType(selected.states)?.target === 'at' && statementWords(selected.states, selected)) || 'Place'}</h3>
                 {#each inspectorConnections.at as entry (entry.id)}<button disabled={snapshotReading} onclick={() => (detailsId = entry.id)}><span>{entry.label}</span><small>{entry.type}</small><Icon name="arrowRight" size={11} /></button>{/each}
               {/if}
               {#if inspectorConnections.cites.length}

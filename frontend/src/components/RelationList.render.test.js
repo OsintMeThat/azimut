@@ -27,6 +27,7 @@ vi.mock('../lib/relations.svelte.js', () => ({
   // Only the tie verb declares one, which is the whole point of the field belonging
   // to the verb: every other row renders without it.
   relationQualifier: (type) => (type === 'associated-with' ? 'How they are tied' : ''),
+  relationQualifiers: () => [],
   relationReading: (type) => VERBS[type] ?? type,
   relationVerb: (type) => VERBS[type] ?? type,
 }));

@@ -110,6 +110,7 @@
     isRatable,
     loadRelationTypes,
     relationOptions,
+    relationKind,
     relationQualifier,
     relationReading,
     relationVerb,
@@ -163,6 +164,7 @@
   import EntityCreate from '../components/EntityCreate.svelte';
   import EntityDetails from '../components/EntityDetails.svelte';
   import PasteDialog from '../components/PasteDialog.svelte';
+  import RelationWords from '../components/RelationWords.svelte';
   import SnapshotDetails from '../components/SnapshotDetails.svelte';
   import { shortcut } from '../lib/keys.js';
   import { carriesOutsideFiles, leftZone } from '../lib/drag.js';
@@ -3468,12 +3470,14 @@
    * three are named and handed back.
    */
   function lineReads(link) {
-    const verb = relationVerb(link.type);
+    const verb = relationVerb(link.type, link.nature);
     if (link.folded) return `${verb} ${standsFor(link)}`;
     if (link.merged) return `${verb} (+${link.merged.sources})`;
+    if (link.statements?.count > 1) return `${verb} (${link.statements.count} statements)`;
     // What kind of tie, where the verb alone cannot say it. Two people being
     // "associated with" each other is the thin half of the statement; *sister* is
     // the half worth reading, and it is on the line rather than a panel away.
+    if (relationKind(link.type, link.nature)) return verb;
     if (link.nature) return `${verb} (${link.nature})`;
     return verb;
   }
@@ -3487,7 +3491,7 @@
    * edges again — which is what makes the collapse a reading rather than a loss.
    */
   function unfold(link) {
-    const back = link.folded?.open ?? link.merged?.open ?? [];
+    const back = link.folded?.open ?? link.merged?.open ?? link.statements?.open ?? [];
     if (!back.length) return;
     // The selection is left where it is: the edge keeps its id while it still stands
     // for something, so the panel shows the count come down as the nodes arrive, and
@@ -4609,7 +4613,10 @@
       },
       graph,
       timeline: analysisPeriodSpec(analysisSearch.period),
-      ...(mode === 'snapshot' ? { capture_ids: nodes.map((node) => node.id) } : {}),
+      // The Claims an edge draws travel with it, or the frozen picture would lose the tie.
+      ...(mode === 'snapshot'
+        ? { capture_ids: [...nodes.map((node) => node.id), ...links.flatMap((link) => link.statements?.open ?? [])] }
+        : {}),
     };
   }
 
@@ -4656,7 +4663,7 @@
       byId,
       hidden: hiding,
       chainTypes: CHAIN_TYPES,
-      verbOf: (link) => relationVerb(link.type),
+      verbOf: (link) => relationVerb(link.type, link.nature),
     });
     return {
       ...page,
@@ -5668,7 +5675,7 @@
       <aside class="panel">
         <header>
           <Icon name="link" size={16} />
-          <strong>{relationVerb(chosenEdge.type)}</strong>
+          <strong>{relationVerb(chosenEdge.type, chosenEdge.nature)}</strong>
           <button class="icon-btn" onclick={() => (chosenLink = null)} title="Close (Esc)">
             <Icon name="x" size={14} />
           </button>
@@ -5699,6 +5706,30 @@
                  the panel says where it lives instead of offering an act it would
                  refuse. -->
             <p class="meta">My work draws {chosenEdge.folded.via.join(', ')}.</p>
+          {/if}
+        {:else if chosenEdge.statements}
+          <!-- A dated tie: the case's Claims say it, so the line is read here and changed
+               there. Each gives its days, which the picture does not draw. -->
+          {@const { said, count, sources, open } = chosenEdge.statements}
+          <ul class="neighbours">
+            {#each said as claim (claim.id)}
+              <li>
+                <button class="link-row" title="Draw the statement itself" disabled={snapshotReading} onclick={() => holdOn([claim.id])}>
+                  <span class="verb">{claim.when || 'no date'}</span>
+                  <span>{shortLabel(claim.label, 40)}</span>
+                </button>
+              </li>
+            {/each}
+          </ul>
+          <p class="meta">
+            {count === 1 ? 'One statement' : `${count} statements`}{sources
+              ? `, on ${sources} source${sources === 1 ? '' : 's'}`
+              : ', no source yet'}
+          </p>
+          {#if count > 1 && !snapshotReading}
+            <div class="actions">
+              <button class="btn btn-ghost" onclick={() => holdOn(open)}>Show the {count} statements</button>
+            </div>
           {/if}
         {:else}
           {#if chosenEdge.merged}
@@ -5748,14 +5779,11 @@
                   </select>
                 {/if}
                 {#if qualifier}
-                  <input
-                    class="input pick nature"
-                    class:set={Boolean(chosenEdge.nature)}
+                  <RelationWords
+                    type={chosenEdge.type}
+                    subjectType={byId.get(chosenEdge.from)?.type}
                     value={chosenEdge.nature ?? ''}
-                    placeholder={qualifier}
-                    title={qualifier}
-                    maxlength="120"
-                    onchange={(event) => qualifyEdge(chosenEdge, event.currentTarget.value)}
+                    onset={(word) => qualifyEdge(chosenEdge, word)}
                   />
                 {/if}
               </div>
@@ -6582,16 +6610,6 @@
     color: var(--danger);
     border-color: color-mix(in srgb, var(--danger) 45%, transparent);
     background-color: color-mix(in srgb, var(--danger) 12%, transparent);
-  }
-  /* Sized to a word, because a word is what it holds: wide enough for "business
-     partner", narrow enough that nobody mistakes it for a notes box. */
-  .nature {
-    width: 11ch;
-    min-width: 0;
-    color: var(--text-3);
-  }
-  .nature.set {
-    color: var(--text-1);
   }
   /* Wrapping, because the row grew a fourth act and a fixed-width panel then squeezed
      the last one until *Collapse (35)* read as *Collapse*. A button clipped to its

@@ -57,6 +57,8 @@ const COUNTED = [
   { key: 'confidence', label: 'Confidence', kind: 'choice', group: 'Reasoning',
     rungs: [], options: [{ value: 'probable', label: 'Probable' }] },
   { key: 'method', label: 'How this was worked out', kind: 'longtext', rungs: [] },
+  // edited beside the claim's connections, never here
+  { key: 'states', label: 'States', kind: 'choice', rungs: [], options: [{ value: 'part-of', label: 'is part of' }], form: false },
 ];
 
 // A media declares nothing, and `traced` stands for a type whose only field is a
@@ -133,6 +135,13 @@ describe('typing into a declared field', () => {
 
     expect(field(root, 'verbatim').value).toBe('the old sawmill');
     expect(field(root, 'method').value).toBe('roofline matched against 2023 imagery');
+  });
+
+  it('leaves out a field its entity edits somewhere else', () => {
+    const root = open({ states: 'part-of' }, 'claim');
+    expect(field(root, 'count')).toBeTruthy();
+    expect(field(root, 'states')).toBeNull();
+    expect(root.textContent).not.toContain('is part of');
   });
 
   it('starts every field empty, with no value standing in for unknown', () => {

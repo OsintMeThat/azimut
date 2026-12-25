@@ -34,6 +34,7 @@
   import { openEntity } from '../lib/navigate.js';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import Icon from './Icon.svelte';
+  import RelationWords from './RelationWords.svelte';
 
   let {
     caseId,
@@ -372,15 +373,12 @@
            one — the same rule the rating follows, and what keeps a free note off
            every other edge in the vocabulary. -->
       {#if !older && !suggested && relationQualifier(relation.link.type)}
-        <input
-          class="input chip nature"
-          class:set={Boolean(relation.link.nature)}
+        <RelationWords
+          type={relation.link.type}
+          subjectType={relation.direction === 'in' ? relation.entity.type : (subject?.type ?? subjectType)}
           value={relation.link.nature ?? ''}
-          placeholder={relationQualifier(relation.link.type)}
-          title={relationQualifier(relation.link.type)}
-          maxlength="120"
           disabled={busyId === relation.link.id}
-          onchange={(event) => qualify(relation.link, event.currentTarget.value)}
+          onset={(word) => qualify(relation.link, word)}
         />
       {/if}
     </div>
@@ -607,16 +605,6 @@
     color: var(--danger);
     border-color: color-mix(in srgb, var(--danger) 45%, transparent);
     background-color: color-mix(in srgb, var(--danger) 12%, transparent);
-  }
-  /* Sized to a word, because a word is what it holds: wide enough for "business
-     partner", narrow enough that nobody mistakes it for a notes box. */
-  .nature {
-    width: 11ch;
-    min-width: 0;
-    color: var(--text-3);
-  }
-  .nature.set {
-    color: var(--text-1);
   }
   /* A ruled-out candidate stays legible and stays in the list: the elimination is the
      finding, so it is dimmed rather than struck through or hidden. */

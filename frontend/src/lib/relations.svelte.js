@@ -11,7 +11,7 @@
  */
 import { api } from './api.js';
 
-const registry = $state({ types: [], levels: [] });
+const registry = $state({ types: [], levels: [], statements: [] });
 let pending = null;
 
 /**
@@ -26,10 +26,12 @@ export function loadRelationTypes() {
   pending ??= Promise.all([
     api.get('/api/cases/relation-types'),
     api.get('/api/cases/confidence-levels'),
+    api.get('/api/cases/statement-types'),
   ])
-    .then(([types, levels]) => {
+    .then(([types, levels, statements]) => {
       registry.types = Array.isArray(types) ? types : [];
       registry.levels = Array.isArray(levels) ? levels : [];
+      registry.statements = Array.isArray(statements) ? statements : [];
     })
     .catch(() => {
       pending = null;
@@ -58,19 +60,86 @@ const CHAIN_VERBS = { 'derived-from': 'made from', 'depends-on': 'needs' };
  */
 const CHAIN_INVERSE = { 'derived-from': 'is the source of', 'depends-on': 'is needed by' };
 
-/** How a link type reads in words, or the raw type until the registry lands. */
-export function relationVerb(type) {
-  return registry.types.find((entry) => entry.type === type)?.label ?? CHAIN_VERBS[type] ?? type;
+/** How a link type reads in words, or the raw type until the registry lands. A dated tie
+ *  that no relation says undated (*is equipped with*) is drawn by the graph under its own
+ *  name, so its words come from what a claim may state. A kind of place is its own words:
+ *  somebody *lives at* the place they are based. */
+export function relationVerb(type, nature = '') {
+  return relationKind(type, nature)?.label
+    ?? registry.types.find((entry) => entry.type === type)?.label
+    ?? CHAIN_VERBS[type]
+    ?? statementType(type)?.label
+    ?? type;
+}
+
+/**
+ * What a Claim may state between two things (`engine/statements.py`, ONTOLOGY §3 *A dated
+ * tie*): the ties of this vocabulary, with a date, a source or a count.
+ */
+export function statementType(states) {
+  return registry.statements.find((entry) => entry.states === states) ?? null;
+}
+
+/** The ties that may be stated of an entity of this type, in the registry's order; every
+ *  one when no type is given. */
+export function statementTypes(type = '') {
+  return type ? registry.statements.filter((entry) => entry.about.includes(type)) : registry.statements;
+}
+
+/**
+ * What a menu offers to state of an entity of this type: each tie, and each kind of place
+ * by its own words, so *lives at* is one press and never a second question.
+ * `[{ key, states, value, name, hint }]`
+ */
+export function statementChoices(type) {
+  return statementTypes(type).flatMap((entry) => [
+    { key: entry.states, states: entry.states, value: '', name: entry.name, hint: entry.hint },
+    ...(entry.kinds ?? []).filter((kind) => kind.about.includes(type)).map((kind) => (
+      { key: `${entry.states}:${kind.value}`, states: entry.states, value: kind.value, name: kind.label, hint: entry.hint }
+    )),
+  ]);
+}
+
+/** The kind of place a tie names (`home`, `work`, `site`), or null for a plain base. */
+export function statementKind(states, value) {
+  return statementType(states)?.kinds?.find((kind) => kind.value === value) ?? null;
+}
+
+/** The words between the two ends of a dated tie: *is part of*, *stopped living at*. */
+export function statementWords(states, { value = '', ends = false } = {}) {
+  const form = statementKind(states, value) ?? statementType(states);
+  return (ends && form?.stopped) || form?.label || '';
+}
+
+const LOST = { destroyed: (what) => `lost ${what}`, damaged: (what) => `had ${what} damaged`, abandoned: (what) => `abandoned ${what}` };
+
+/**
+ * A dated tie as a sentence while a form is filled: the one `engine/statements.reading`
+ * writes when it is filed with none (`statementReading.fixture.json` holds both to it).
+ */
+export function statementReading(states, subject, other, { condition = '', value = '', count = null, ends = false } = {}) {
+  const entry = statementType(states);
+  if (!entry) return '';
+  if (states === 'ended' && condition === 'destroyed') return `${subject} was destroyed`;
+  if (states === 'equipped-with' && other) {
+    const what = count ? `${count} × ${other}` : other;
+    return `${subject} ${LOST[condition]?.(what) ?? `is equipped with ${what}`}`;
+  }
+  if (!other) return `${subject} ${(statementKind(states, value) ?? entry).none || statementWords(states, { value })}`;
+  const words = entry.words && value ? `, ${value}` : '';
+  return `${subject} ${statementWords(states, { value, ends })} ${other}${words}`;
 }
 
 /** How a relation reads from the entity being viewed. */
 export function relationReading(type, direction = 'out') {
   const entry = registry.types.find((row) => row.type === type);
-  // The two chain types are deliberately absent from the registry — nobody may
-  // state them — so their wording is the fallback rather than the raw type.
+  // The two chain types are deliberately absent from the registry (nobody may state
+  // them), and so is a tie said only with a date: their wording is the fallback rather
+  // than the raw type.
   if (!entry) {
+    const stated = statementType(type);
     const words = direction === 'in' ? CHAIN_INVERSE[type] : CHAIN_VERBS[type];
-    return words ?? type;
+    return (words ?? (direction === 'in' ? stated?.inverse_label : stated?.label)) || type;
   }
   return direction === 'in' ? (entry.inverse_label ?? entry.label) : entry.label;
 }
@@ -130,6 +199,18 @@ export function isRatable(type) {
  *  shape as `isRatable`, and read the same way. */
 export function relationQualifier(type) {
   return registry.types.find((entry) => entry.type === type)?.qualifier ?? '';
+}
+
+/** The only words this verb takes, when they are a closed list, for a subject of this
+ *  type: a home, a workplace. Empty when it takes any, or none. */
+export function relationQualifiers(type, subjectType = '') {
+  const kinds = registry.types.find((entry) => entry.type === type)?.qualifiers ?? [];
+  return subjectType ? kinds.filter((kind) => kind.about.includes(subjectType)) : kinds;
+}
+
+/** The one of them an edge holds, or null: what it says replaces the verb. */
+export function relationKind(type, nature) {
+  return (nature && relationQualifiers(type).find((kind) => kind.value === nature)) || null;
 }
 
 /**
@@ -268,7 +349,9 @@ export function relatableTypes(subject, action = 'all') {
 export function saveRelation(caseId, subjectId, choice) {
   const [from_id, to_id] =
     choice.direction === 'out' ? [subjectId, choice.entityId] : [choice.entityId, subjectId];
-  return api.post(`/api/cases/${caseId}/links`, { from_id, to_id, type: choice.type });
+  return api.post(`/api/cases/${caseId}/links`, {
+    from_id, to_id, type: choice.type, ...(choice.nature ? { nature: choice.nature } : {}),
+  });
 }
 
 /**
