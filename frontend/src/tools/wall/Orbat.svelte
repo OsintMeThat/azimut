@@ -204,6 +204,14 @@
     if (where === 'over' || where === 'force') adding = null;
     await tick();
     sheet?.reveal([id]);
+    if (!adding) sheet?.regain(id);
+  }
+  /** Shut whichever box was asking about a unit. */
+  function shut(id) {
+    adding = null;
+    moving = null;
+    ending = null;
+    sheet?.regain(id);
   }
 
   // -- moving ----------------------------------------------------------------------------------
@@ -474,7 +482,7 @@
 <TreeCanvas bind:this={sheet} {wall} part="orbat" label="Order of battle" {boxes} {lines} busy={Boolean(held)} {whole} {first} {lit} {zone} {card} {line} {over} {onkey} onground={() => wall.pick(null)}>
   {#if bare}
     <StartTree title="Which force is this about?" words="Pick one of the case, with all that stands under it, or type a new one.">
-      <AddCard caseId={wall.state.caseId} placeholder="An army, a company, a group…" onadd={async (unit) => { await addForce(wall, unit); }} />
+      <AddCard caseId={wall.state.caseId} fresh={[wall.state.scene, wall.state.redos]} placeholder="An army, a company, a group…" onadd={async (unit) => { await addForce(wall, unit); }} />
     </StartTree>
   {/if}
 </TreeCanvas>
@@ -482,9 +490,9 @@
 <ContextMenu {menu} onclose={() => (menu = null)} />
 
 {#if adding}
-  <FloatingMenu at={adding.at} width={340} role="dialog" label="Add a unit" column onclose={() => (adding = null)}>
+  <FloatingMenu at={adding.at} width={340} role="dialog" label="Add a unit" column onclose={() => shut(adding?.by)}>
     <AddCard caseId={wall.state.caseId} title={adding.where === 'force' ? 'Another force' : `${TITLES[adding.where]} ${nameOf(adding.by)}`} exclude={adding.by ? [adding.by, ...(adding.where === 'under' ? above(forest, adding.by) : [])] : spec.orbat.roots}
-      side={adding.by ? sideFor(adding.by) : null} placeholder={adding.where === 'force' ? 'An army, a company, a group…' : undefined} onadd={add} onclose={() => (adding = null)} />
+      side={adding.by ? sideFor(adding.by) : null} placeholder={adding.where === 'force' ? 'An army, a company, a group…' : undefined} onadd={add} onclose={() => shut(adding?.by)} />
   </FloatingMenu>
 {/if}
 {#if choosing}
@@ -492,14 +500,14 @@
     onpick={(to) => (moving = { id: choosing.id, drop: { kind: 'under', parent: to.id, line: null }, at: choosing.at })} onclose={() => (choosing = null)} />
 {/if}
 {#if moving}
-  <FloatingMenu at={moving.at} width={290} role="dialog" label="Since when" onclose={() => (moving = null)}>
+  <FloatingMenu at={moving.at} width={290} role="dialog" label="Since when" onclose={() => shut(moving?.id)}>
     <MoveUnit {wall} unit={nameOf(moving.id) || moving.label} dated={moving.from !== undefined || facts.said.has(`part-of ${moving.id}`)}
-      from={moving.from === undefined ? commandOf(moving.id)?.name ?? null : moving.from} here={moving.from === undefined} to={moving.drop.parent ? nameOf(moving.drop.parent) || wall.entity(moving.drop.parent)?.label || 'that unit' : null} onmove={move} onclose={() => (moving = null)} />
+      from={moving.from === undefined ? commandOf(moving.id)?.name ?? null : moving.from} here={moving.from === undefined} to={moving.drop.parent ? nameOf(moving.drop.parent) || wall.entity(moving.drop.parent)?.label || 'that unit' : null} onmove={move} onclose={() => shut(moving?.id)} />
   </FloatingMenu>
 {/if}
 {#if ending}
-  <FloatingMenu at={ending.at} width={310} role="dialog" label="How {nameOf(ending.id)} ended" onclose={() => (ending = null)}>
-    <ChangeForm {wall} id={ending.id} kind="ended" ondone={() => (ending = null)} onclose={() => (ending = null)} />
+  <FloatingMenu at={ending.at} width={310} role="dialog" label="How {nameOf(ending.id)} ended" onclose={() => shut(ending?.id)}>
+    <ChangeForm {wall} id={ending.id} kind="ended" ondone={() => shut(ending?.id)} onclose={() => shut(ending?.id)} />
   </FloatingMenu>
 {/if}
 {#if answering}

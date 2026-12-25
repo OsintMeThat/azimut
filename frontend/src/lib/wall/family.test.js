@@ -104,6 +104,12 @@ describe('a family laid out', () => {
     expect((centre(one.get('a')) + centre(one.get('b'))) / 2).toBeCloseTo(centre(one.get('c')), 0);
   });
 
+  it('keeps brothers and sisters in one row when one of them married a generation down', () => {
+    const { cards: small } = open(clan({ ...PEOPLE, oren: '1980', ivo: '1945' }, [...TIES, 'ivo>luc', 'ivo>oren']));
+    expect(small.get('oren').y).toBe(small.get('luc').y);
+    expect(small.get('ivo').y).toBe(small.get('edric').y);
+  });
+
   it('puts the eldest first', () => {
     const { cards: small } = open(clan({ a: '1950', late: '1990', early: '1975', mid: '1980' }, ['a>late', 'a>early', 'a>mid']));
     expect(['early', 'mid', 'late'].map((id) => small.get(id).x)).toEqual([...['early', 'mid', 'late'].map((id) => small.get(id).x)].sort((a, b) => a - b));
@@ -258,6 +264,16 @@ describe('a brother or a sister known by the tie’s words alone', () => {
     expect(plan.cards.get(ghost.a).y).toBeLessThan(plan.cards.get('oren').y);
     expect(overlaps(plan.cards)).toEqual([]);
     expect([...familyAt(plan, day('1982-01-01')).here].sort()).toEqual([ghost.a, 'ilen', 'oren'].sort());
+  });
+
+  it.each([['vera', 1, []], ['vera', -1, ['edric>petra', 'vera>petra']], ['luc', 1, []], ['sanna', 1, []]])('stands next to %s, who married into the family, on side %i and not at the end of the row', (id, side, first) => {
+    const plan = open(clan({ edric: '1951', vera: '1960', ...PEOPLE, oren: '1961' }, [...new Set([...first, ...TIES])], [brother('oren', id)]));
+    const [one, other] = [plan.cards.get('oren'), plan.cards.get(id)];
+    expect(one.y).toBe(other.y);
+    expect(Math.sign(centre(one) - centre(other))).toBe(side);
+    expect([...plan.cards.values()].filter((card) => card.y === one.y && Math.abs(centre(card) - (centre(one) + centre(other)) / 2) < Math.abs(centre(one) - centre(other)) / 2)).toEqual([]);
+    expect(overlaps(plan.cards)).toEqual([]);
+    expect(crossings(plan.lines)).toBeLessThanOrEqual(2);
   });
 
   it('stands under the parents of the other when those are known, and says it is only by them', () => {

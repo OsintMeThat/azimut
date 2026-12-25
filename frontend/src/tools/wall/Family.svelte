@@ -136,6 +136,12 @@
     if (rel === 'parent' && (asChild || of.length > 1 || (kin.parents.get(by)?.length ?? 0) >= 2)) adding = null;
     await tick();
     await reveal(id);
+    if (!adding) sheet?.regain(id);
+  }
+  function shut() {
+    const id = adding?.by;
+    adding = null;
+    sheet?.regain(id);
   }
 
   // -- menus -----------------------------------------------------------------------------------
@@ -279,7 +285,7 @@
 <TreeCanvas bind:this={sheet} {wall} part="family" label="Family tree" {boxes} {lines} whole={room ? plan.box : null} first={spec.family.roots[0] ?? null} {lit} {card} {line} {onkey} onground={() => wall.pick(null)}>
   {#if bare}
     <StartTree title="Whose family is this?" words="Pick somebody of the case, with their parents, partners and children, or type a new name.">
-      <AddCard caseId={wall.state.caseId} type="person" onadd={async (person) => { await addFamily(wall, person); }} />
+      <AddCard caseId={wall.state.caseId} type="person" fresh={[wall.state.scene, wall.state.redos]} onadd={async (person) => { await addFamily(wall, person); }} />
     </StartTree>
   {/if}
 </TreeCanvas>
@@ -287,8 +293,8 @@
 <ContextMenu {menu} onclose={() => (menu = null)} />
 
 {#if adding}
-  <FloatingMenu at={adding.at} width={320} role="dialog" label="Add somebody" column onclose={() => (adding = null)}>
-    <AddCard caseId={wall.state.caseId} type="person" title="{TITLES[adding.rel]} {(adding.rel === 'parent' ? adding.of : [adding.by]).map(nameOf).join(', ')}" exclude={[adding.by, ...adding.of]} onadd={add} onclose={() => (adding = null)}>
+  <FloatingMenu at={adding.at} width={320} role="dialog" label="Add somebody" column onclose={shut}>
+    <AddCard caseId={wall.state.caseId} type="person" title="{TITLES[adding.rel]} {(adding.rel === 'parent' ? adding.of : [adding.by]).map(nameOf).join(', ')}" exclude={[adding.by, ...adding.of]} onadd={add} onclose={shut}>
       {#if adding.mates?.length}
         <div class="mates" role="radiogroup" aria-label="With whom">
           {#each [...adding.mates, { id: null }] as one (one.id)}

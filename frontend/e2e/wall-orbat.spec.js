@@ -68,6 +68,8 @@ test('a small brigade is built, a battalion changes command on a day, and the wa
   await type(page, 'Under Orsenian Army', ['41st Brigade', '12th Brigade']);
   await add(page, 'Add a unit under it', '41st Brigade');
   await type(page, 'Under 41st Brigade', ['1st Battalion', '2nd Battalion']);
+  // the box shut, the keyboard is on the wall again
+  await expect(page.locator('[data-card]:focus')).toContainText('41st Brigade');
   expect([...held.entities.values()].map((unit) => unit.attrs.echelon ?? null)).toEqual(['army', 'brigade', 'brigade', 'battalion', 'battalion']);
   await stands(page, '2nd Battalion', '41st Brigade', '12th Brigade');
   // nothing is dated yet, so there is no day to read

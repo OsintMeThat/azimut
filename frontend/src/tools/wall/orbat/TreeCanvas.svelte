@@ -162,6 +162,10 @@
     focused = id;
     void tick().then(() => els.get(id)?.querySelector('[data-card]')?.focus({ preventScroll: true }));
   }
+  /** A box over the wall was shut: the keyboard goes back to a card, unless something else took it. */
+  export function regain(id) {
+    void tick().then(() => { if (document.activeElement === document.body) focus(id && els.has(id) ? id : active); });
+  }
   /** Zoom from outside, as the bar's buttons do. */
   export function zoom(factor) {
     settling = 0;

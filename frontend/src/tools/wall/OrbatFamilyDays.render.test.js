@@ -100,6 +100,15 @@ describe('the order of battle', () => {
     expect(wrote('/entities')).toEqual([{ type: 'organization', label: 'Kolm Guard', attrs: {} }]);
     expect(wall.state.spec.orbat.roots).toHaveLength(1);
     expect(document.body.textContent).not.toContain('Which force is this about?');
+    // taken back, it is asked again, of a case read once the unit has left it
+    held.calls = [];
+    await wall.undo();
+    await settle();
+    expect(document.body.textContent).toContain('Which force is this about?');
+    const last = (found) => held.calls.findLastIndex(([method, path]) => found(method, path));
+    const gone = last((method, path) => method !== 'get' && !path.includes('/walls'));
+    expect(gone).toBeGreaterThanOrEqual(0);
+    expect(last((method, path) => path.includes('/catalog/entities'))).toBeGreaterThan(gone);
   });
 
   it('draws the units of the day with what they have, and moves them when the day turns', async () => {

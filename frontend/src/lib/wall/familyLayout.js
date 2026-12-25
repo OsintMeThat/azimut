@@ -73,7 +73,10 @@ function rowsOf(knots, unions, own) {
   };
   knots.forEach(deep);
   for (const knot of [...knots].sort((a, b) => row.get(b) - row.get(a))) {
-    if (down.get(knot).size) row.set(knot, Math.max(row.get(knot), Math.min(...[...down.get(knot)].map((kid) => row.get(kid))) - 1));
+    const kids = [...down.get(knot)];
+    // a child with nobody of their own follows wherever the parents go: it holds them in no row
+    const placed = kids.filter((kid) => down.get(kid).size || up.get(kid).size > 1);
+    if (kids.length) row.set(knot, Math.max(row.get(knot), Math.min(...(placed.length ? placed : kids).map((kid) => row.get(kid))) - 1));
   }
   for (const knot of [...knots].sort((a, b) => row.get(a) - row.get(b))) {
     if (!down.get(knot).size && up.get(knot).size) row.set(knot, 1 + Math.max(...[...up.get(knot)].map((parent) => row.get(parent))));
@@ -166,6 +169,25 @@ export function layoutFamily({ people, unions, others = [], order = () => 0 }) {
     families.push(knots.filter((each) => met.has(each) && !before.has(each)));
   }
   const family = new Map(families.flatMap((list, i) => list.map((knot) => [knot, i])));
+
+  // a brother or a sister known by words alone, with nobody of their own, stands next to who they
+  // are said to be one of rather than at the end of the row, and "Parents unknown" near them
+  for (const { a: ghost, kids } of drawn.filter((union) => union.ghost)) {
+    const alone = ({ id }) => own.get(id).length === 1 && !byPerson.has(id);
+    const sibling = kids.find((kid) => !alone(kid));
+    const loners = kids.filter(alone).map(({ id }) => own.get(id));
+    if (!sibling || !loners.length) continue;
+    const knot = own.get(sibling.id);
+    const before = knot.indexOf(sibling.id) < (knot.length - 1) / 2;
+    const beside = (moved, near) => {
+      const at = row.get(moved[0]);
+      const rest = rows[at].filter((each) => !moved.includes(each));
+      const places = rest.flatMap((each, i) => (near.has(each) ? [i] : []));
+      if (places.length) rows[at] = rest.toSpliced(before ? places[0] : places.at(-1) + 1, 0, ...moved);
+    };
+    beside(loners, new Set([knot]));
+    beside([own.get(ghost)], new Set([...up.get(knot)].filter((above) => above !== own.get(ghost))));
+  }
 
   // -- across ----------------------------------------------------------------------------------
 

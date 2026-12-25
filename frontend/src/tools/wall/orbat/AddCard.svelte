@@ -21,6 +21,8 @@
     title = '',
     exclude = [],
     side = null,
+    /** What the case's list may have changed with: anything new here has it read again. */
+    fresh = null,
     placeholder = type === 'person' ? 'A name' : 'A name, like 54th Mechanized Brigade',
     onadd,
     onclose = null,
@@ -32,6 +34,7 @@
   // a floating box moves to the end of the page once made, and lets go of the hand on its way
   onMount(() => void tick().then(() => box?.querySelector('input')?.focus({ preventScroll: true })));
 
+  const types = $derived([type, fresh].slice(0, 1));
   let query = $state('');
   let choosing = $state(false);
   let busy = $state(false);
@@ -76,7 +79,7 @@
 <div class="add" bind:this={box} onkeydowncapture={key} oninput={() => (choosing = false)}>
   {#if title}<h3>{title}</h3>{/if}
   {@render children?.()}
-  <EntityFinder {caseId} types={[type]} {exclude} label={title || (type === 'person' ? 'Add somebody' : 'Add a unit')} {placeholder} bind:query onpick={(entity) => add({ id: entity.id, label: entity.label })} {onclose} />
+  <EntityFinder {caseId} {types} {exclude} label={title || (type === 'person' ? 'Add somebody' : 'Add a unit')} {placeholder} bind:query onpick={(entity) => add({ id: entity.id, label: entity.label })} {onclose} />
   {#if typed}
     <button type="button" class="new" disabled={busy} onclick={make}>
       {#if type === 'organization'}<UnitSymbol side={side ?? 'unknown'} {arm} {echelon} size={34} />{:else}<span class="who"><Icon name="user" size={16} /></span>{/if}
