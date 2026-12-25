@@ -1159,8 +1159,6 @@ wall's own (`lib/wall/spec.js`).
 - **Lay out moves what the app placed, never what a hand did**, unless those are picked or it is
   asked for them all. Tied cards stand close, the long side lies flat, and what has nothing to do
   with the rest is set beside it.
-- **The day is said over the wall whenever it is not today**, on the three readings, with one press
-  back.
 - **A wall saves itself.** Changed in another tab, the two are joined and kept; deleted elsewhere,
   it says so and can be kept as a new one. Undo covers the facts and the layout alike.
 - A card has its size before it is drawn, so only what is on screen is drawn and nothing is
@@ -1191,11 +1189,19 @@ nothing bigger is left open: a wall too wide gains nothing from a shorter list. 
 opened or folded stays so and is saved with the wall. A folded unit keeps in sight how many
 it holds, what they lost, and a dot when something inside is new or disputed. A search, a
 gap or a day that changes something inside opens the branch for a look, without touching
-what was saved. Unfold all and Fold all are in the bar.
+what was saved. Unfold all and Fold all are in the bar, in words when it has the room, and
+in the eye menu. A wall opens whole when its names can be read, else on its first force at
+11 px, the whole one press away.
 
-**One press adds a unit** over, beside or under a card, by the `+` at its edges or its menu.
-Enter files the typed name, its size and kind read off it and shown first, and the box stays
-open for the next. One that stands elsewhere is moved instead, and a move asks since when.
+**One press adds a unit** over, beside or under a card, by the `+` at its edges, its menu or
+its panel. Enter files the typed name, its size and kind read off it, and the box stays open
+for the next. It says when Enter takes the one the case has: a battalion or smaller of
+another command is another unit, a larger one is moved, and a move asks since when.
+
+**A list is pasted whole** in the first box, the `+` box or Find or add. Spaces, tabs,
+bullets and numbers are read as what stands under what (`lib/wall/lines.js`), shown as a
+tree before it is filed, and one Undo takes it back. In a family tree what is indented is a
+child.
 
 **A card dragged onto another command** says where it would land while it is held, then asks
 since when. The day is filled in only on a wall read on a past day; on today the likely days
@@ -1216,7 +1222,12 @@ typed or stepped with the arrows beside it, it names in words what changed that 
 name a press from its statement. A change the case only knows to a month or a year is said
 so ("2012", "after Mar 2026"), never as a first of January. Nothing is written while the
 hand is on it. Cards walk to their new place, and what changed is ringed for a moment; under
-reduced motion nothing travels and Play goes from change to change.
+reduced motion nothing travels and Play goes from change to change. A month or a year typed
+is read on its last day and says so, "At the end of 2016". On any other day than today the
+foot is tinted and holds **Back to today**.
+
+Every menu ends with **Take off this wall**, then **Delete from the case**, which asks
+first.
 
 **From the keyboard:** the arrows go from card to card, Space folds, Delete takes a unit off
 the wall, `0` or `F` shows it all. On the bar the arrows turn a day, Page Up and Page Down
