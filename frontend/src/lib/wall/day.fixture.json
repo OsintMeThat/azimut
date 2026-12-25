@@ -75,6 +75,100 @@
     "label": "T-72B3",
     "attrs": {},
     "status": "confirmed"
+   },
+   "josse": {
+    "type": "person",
+    "label": "Josse Venn",
+    "attrs": {},
+    "status": "confirmed"
+   },
+   "hedda": {
+    "type": "person",
+    "label": "Hedda Corvane",
+    "attrs": {},
+    "status": "confirmed"
+   },
+   "tilda": {
+    "type": "person",
+    "label": "Tilda Venn",
+    "attrs": {},
+    "status": "confirmed"
+   },
+   "anselm": {
+    "type": "person",
+    "label": "Anselm Corvane",
+    "attrs": {},
+    "status": "confirmed"
+   },
+   "edric": {
+    "type": "person",
+    "label": "Edric Corvane",
+    "attrs": {},
+    "status": "confirmed"
+   },
+   "luc": {
+    "type": "person",
+    "label": "Luc Ammery",
+    "attrs": {},
+    "status": "confirmed"
+   },
+   "ilse": {
+    "type": "person",
+    "label": "Ilse Corvane",
+    "attrs": {},
+    "status": "confirmed"
+   },
+   "bn7": {
+    "type": "organization",
+    "label": "7th Battalion",
+    "attrs": {
+     "echelon": "battalion"
+    },
+    "status": "confirmed"
+   },
+   "bn8": {
+    "type": "organization",
+    "label": "8th Battalion",
+    "attrs": {
+     "echelon": "battalion"
+    },
+    "status": "confirmed"
+   },
+   "bn9": {
+    "type": "organization",
+    "label": "9th Battalion",
+    "attrs": {
+     "echelon": "battalion"
+    },
+    "status": "confirmed"
+   },
+   "owlgate": {
+    "type": "organization",
+    "label": "Owlgate Press",
+    "attrs": {},
+    "status": "confirmed"
+   },
+   "b7": {
+    "type": "organization",
+    "label": "7th Brigade",
+    "attrs": {
+     "echelon": "brigade"
+    },
+    "status": "confirmed"
+   },
+   "b8": {
+    "type": "organization",
+    "label": "8th Brigade",
+    "attrs": {
+     "echelon": "brigade"
+    },
+    "status": "confirmed"
+   },
+   "mirel": {
+    "type": "person",
+    "label": "Mirel Dask",
+    "attrs": {},
+    "status": "confirmed"
    }
   },
   "links": [
@@ -176,6 +270,60 @@
     "confidence": 3,
     "nature": null,
     "status": "suggested"
+   },
+   {
+    "id": "l12",
+    "type": "parent-of",
+    "from": "josse",
+    "to": "hedda",
+    "confidence": 3,
+    "nature": null,
+    "status": "confirmed"
+   },
+   {
+    "id": "l13",
+    "type": "parent-of",
+    "from": "hedda",
+    "to": "edric",
+    "confidence": 3,
+    "nature": null,
+    "status": "confirmed"
+   },
+   {
+    "id": "l14",
+    "type": "parent-of",
+    "from": "luc",
+    "to": "ilse",
+    "confidence": 2,
+    "nature": null,
+    "status": "confirmed"
+   },
+   {
+    "id": "l15",
+    "type": "part-of",
+    "from": "bn7",
+    "to": "b12",
+    "confidence": 3,
+    "nature": null,
+    "status": "confirmed"
+   },
+   {
+    "id": "l16",
+    "type": "part-of",
+    "from": "bn8",
+    "to": "b12",
+    "confidence": 3,
+    "nature": null,
+    "status": "confirmed"
+   },
+   {
+    "id": "l17",
+    "type": "part-of",
+    "from": "bn9",
+    "to": "b12",
+    "confidence": 3,
+    "nature": null,
+    "status": "confirmed"
    }
   ],
   "statements": [
@@ -474,6 +622,278 @@
     "cites": [],
     "contradicts": [],
     "status": "suggested"
+   },
+   {
+    "id": "s15",
+    "label": "s15",
+    "states": "parent-of",
+    "about": "josse",
+    "joins": "tilda",
+    "at": null,
+    "value": null,
+    "when": null,
+    "confidence": "probable",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s16",
+    "label": "s16",
+    "states": "parent-of",
+    "about": "hedda",
+    "joins": "edric",
+    "at": null,
+    "value": null,
+    "when": null,
+    "confidence": "possible",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s17",
+    "label": "s17",
+    "states": "parent-of",
+    "about": "luc",
+    "joins": "ilse",
+    "at": null,
+    "value": null,
+    "when": null,
+    "confidence": "refuted",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s18",
+    "label": "s18",
+    "states": "parent-of",
+    "about": "anselm",
+    "joins": "ilse",
+    "at": null,
+    "value": null,
+    "when": null,
+    "confidence": "probable",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s19",
+    "label": "s19",
+    "states": "parent-of",
+    "about": "luc",
+    "joins": "tilda",
+    "at": null,
+    "value": null,
+    "when": null,
+    "confidence": "probable",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [
+     "s15"
+    ],
+    "status": "confirmed"
+   },
+   {
+    "id": "s20",
+    "label": "s20",
+    "states": "parent-of",
+    "about": "anselm",
+    "joins": "tilda",
+    "at": null,
+    "value": null,
+    "when": null,
+    "confidence": "possible",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [
+     "s15"
+    ],
+    "status": "confirmed"
+   },
+   {
+    "id": "s21",
+    "label": "s21",
+    "states": "equipped-with",
+    "about": "bn5",
+    "joins": "ifv",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-05-22",
+     "start": "2026-05-22",
+     "end": null,
+     "approx": false
+    },
+    "confidence": "possible",
+    "count": 1,
+    "condition": "destroyed",
+    "cites": [],
+    "contradicts": [
+     "s22"
+    ],
+    "status": "confirmed"
+   },
+   {
+    "id": "s22",
+    "label": "s22",
+    "states": "equipped-with",
+    "about": "army",
+    "joins": "ifv",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-05-22",
+     "start": "2026-05-22",
+     "end": null,
+     "approx": false
+    },
+    "confidence": "certain",
+    "count": 1,
+    "condition": "destroyed",
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s23",
+    "label": "s23",
+    "states": "ended",
+    "about": "bn7",
+    "joins": null,
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-05-22",
+     "start": "2026-05-22",
+     "end": null,
+     "approx": false
+    },
+    "confidence": "certain",
+    "count": null,
+    "condition": "destroyed",
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s24",
+    "label": "s24",
+    "states": "ended",
+    "about": "bn8",
+    "joins": "bn5",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-06-10",
+     "start": "2026-06-10",
+     "end": null,
+     "approx": false
+    },
+    "confidence": "certain",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s25",
+    "label": "s25",
+    "states": "ended",
+    "about": "bn9",
+    "joins": null,
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-03-01/2026-07-31",
+     "start": "2026-03-01",
+     "end": "2026-07-31",
+     "approx": false
+    },
+    "confidence": "certain",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s26",
+    "label": "s26",
+    "states": "ended",
+    "about": "owlgate",
+    "joins": null,
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2019-01-01",
+     "start": "2019-01-01",
+     "end": null,
+     "approx": false
+    },
+    "confidence": "probable",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s27",
+    "label": "s27",
+    "states": "led-by",
+    "about": "b7",
+    "joins": "mirel",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-03-01",
+     "start": "2026-03-01",
+     "end": null,
+     "approx": false
+    },
+    "confidence": "possible",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [],
+    "status": "confirmed"
+   },
+   {
+    "id": "s28",
+    "label": "s28",
+    "states": "led-by",
+    "about": "b8",
+    "joins": "mirel",
+    "at": null,
+    "value": null,
+    "when": {
+     "raw": "2026-06-01",
+     "start": "2026-06-01",
+     "end": null,
+     "approx": false
+    },
+    "confidence": "certain",
+    "count": null,
+    "condition": null,
+    "cites": [],
+    "contradicts": [
+     "s27"
+    ],
+    "status": "confirmed"
    }
   ]
  },
@@ -577,6 +997,62 @@
    "subject": "b12",
    "day": "2026-10-01",
    "target": "army"
+  },
+  {
+   "why": "a unit lasts until the day it ended",
+   "states": "ended",
+   "subject": "bn7",
+   "day": "2026-05-21",
+   "held": null
+  },
+  {
+   "states": "ended",
+   "subject": "bn7",
+   "day": "2026-05-22",
+   "target": null,
+   "statement": "s23",
+   "how": "destroyed"
+  },
+  {
+   "why": "what it was part of stays as it was",
+   "states": "part-of",
+   "subject": "bn7",
+   "day": "2026-06-01",
+   "target": "b12",
+   "link": "l15"
+  },
+  {
+   "why": "merged into another",
+   "states": "ended",
+   "subject": "bn8",
+   "day": "2026-06-10",
+   "target": "bn5",
+   "statement": "s24",
+   "how": "merged"
+  },
+  {
+   "why": "disbanded, then raised again the day after the interval",
+   "states": "ended",
+   "subject": "bn9",
+   "day": "2026-07-31",
+   "target": null,
+   "statement": "s25",
+   "how": "disbanded"
+  },
+  {
+   "states": "ended",
+   "subject": "bn9",
+   "day": "2026-08-01",
+   "held": null
+  },
+  {
+   "why": "a company closes the same way",
+   "states": "ended",
+   "subject": "owlgate",
+   "day": "2026-01-01",
+   "target": null,
+   "statement": "s26",
+   "how": "disbanded"
   }
  ],
  "all": [
@@ -617,6 +1093,54 @@
    "targets": [
     "oren"
    ]
+  },
+  {
+   "why": "an undated tie and a statement on another child, each one line",
+   "states": "parent-of",
+   "subject": "josse",
+   "day": "2026-05-01",
+   "targets": [
+    "hedda",
+    "tilda"
+   ],
+   "disputed": [
+    "tilda"
+   ]
+  },
+  {
+   "why": "the tie and a statement on the same pair are one line, the statement's",
+   "states": "parent-of",
+   "subject": "hedda",
+   "day": "2026-05-01",
+   "targets": [
+    "edric"
+   ],
+   "statements": [
+    "s16"
+   ],
+   "disputed": []
+  },
+  {
+   "why": "a statement that rules the tie out takes it away; one as sure as what it contradicts stands beside it, disputed",
+   "states": "parent-of",
+   "subject": "luc",
+   "day": "2026-05-01",
+   "targets": [
+    "tilda"
+   ],
+   "disputed": [
+    "tilda"
+   ]
+  },
+  {
+   "why": "a statement contradicted by a surer one about somebody else does not count",
+   "states": "parent-of",
+   "subject": "anselm",
+   "day": "2026-05-01",
+   "targets": [
+    "ilse"
+   ],
+   "disputed": []
   }
  ],
  "kit": [
@@ -650,6 +1174,25 @@
    "subject": "bn3",
    "day": "2026-01-01",
    "rows": []
+  },
+  {
+   "why": "a loss a surer statement gives to another unit is not counted twice",
+   "subject": "bn5",
+   "day": "2026-06-01",
+   "rows": []
+  },
+  {
+   "subject": "army",
+   "day": "2026-06-01",
+   "rows": [
+    {
+     "type": "ifv",
+     "seen": null,
+     "destroyed": 1,
+     "damaged": 0,
+     "lost": 1
+    }
+   ]
   }
  ],
  "history": [
@@ -705,6 +1248,23 @@
      "Guards Brigade"
     ]
    ]
+  },
+  {
+   "why": "a statement about another unit that outweighs this one ends it the day it starts",
+   "states": "led-by",
+   "subject": "b7",
+   "spans": [
+    [
+     "2026-03-01",
+     "2026-05-31",
+     "mirel"
+    ],
+    [
+     "2026-06-01",
+     null,
+     null
+    ]
+   ]
   }
  ],
  "children": [
@@ -713,7 +1273,10 @@
    "of": "b12",
    "units": [
     "bn3",
-    "bn5"
+    "bn5",
+    "bn7",
+    "bn8",
+    "bn9"
    ]
   },
   {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import fixture from './day.fixture.json';
-import { STATES, dayOf, heldAll, heldAt, historyOf, isoOf, kitAt, nameAt, readFacts, sureness, today, treeAt, turnsOf } from './day.js';
+import { STATES, dayOf, endAt, heldAll, heldAt, historyOf, isoOf, kitAt, nameAt, readFacts, sureness, today, treeAt, turnsOf } from './day.js';
 
 const facts = readFacts(fixture.scene);
 const sorted = (list) => [...list].sort();
@@ -23,11 +23,15 @@ describe('the shared reading', () => {
     const at = heldAt(facts, ask.states, ask.subject, dayOf(ask.day));
     if (ask.held === null) return expect(at).toBeNull();
     expect(at.target).toBe(ask.target);
+    if (ask.how) expect(endAt(facts, ask.subject, dayOf(ask.day)).how).toBe(ask.how);
     for (const key of ['link', 'statement', 'disputed']) if (key in ask) expect(at[key]).toBe(ask[key]);
   });
 
   it.each(fixture.all)('every $states of $subject on $day', (ask) => {
-    expect(sorted(heldAll(facts, ask.states, ask.subject, dayOf(ask.day)).map((entry) => entry.target))).toEqual(sorted(ask.targets));
+    const held = heldAll(facts, ask.states, ask.subject, dayOf(ask.day));
+    expect(sorted(held.map((entry) => entry.target))).toEqual(sorted(ask.targets));
+    if (ask.disputed) expect(sorted(held.filter((entry) => entry.disputed).map((entry) => entry.target))).toEqual(sorted(ask.disputed));
+    if (ask.statements) expect(sorted(held.map((entry) => entry.statement))).toEqual(sorted(ask.statements));
   });
 
   it.each(fixture.kit)('the equipment of $subject on $day', (ask) => {
@@ -68,6 +72,11 @@ describe('what a day needs beside the ties', () => {
       ['2026-07-01', 's4', false],
       ['2026-08-01', 's4', true],
     ]);
+  });
+
+  it('names what speaks against a tie, and who it is about', () => {
+    const [, tilda] = heldAll(facts, 'parent-of', 'josse', 0).sort((a, b) => (a.target > b.target ? 1 : -1));
+    expect(tilda.rivals).toEqual([{ subject: 'luc', target: 'tilda', statement: 's19', link: null, confidence: 2 }]);
   });
 
   it('knows where every kind of statement keeps its other end', () => {

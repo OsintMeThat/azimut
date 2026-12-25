@@ -13,9 +13,13 @@
  *     between its two ends; one with no date holds always;
  *   - among those holding, the one that started last wins, so an attachment of two months
  *     gives way again to what was true before it;
- *   - a statement another holding one contradicts, with more confidence, does not count;
+ *   - a statement another holding one contradicts, with more confidence, does not count,
+ *     whoever either is about;
  *   - nothing stated for that day leaves the undated tie, when there is one;
  *   - what is ruled out never holds, and a proposal waits: neither moves anything.
+ *
+ * A tie a thing has several of (its partners, its children) holds by its own statement, one line
+ * to a pair however many say it, and a statement that rules it out takes the undated tie with it.
  *
  * Two answers neither of which wins leave the tie `disputed`: the first is drawn, the other named.
  *
@@ -56,7 +60,9 @@ export const STATES = Object.freeze({
   'led-by': { target: 'joins', one: true, link: 'leads', subject: 'to' },
   'based-at': { target: 'at', one: true, link: 'based-at', subject: 'from' },
   named: { target: 'value', one: true, link: null, subject: null },
+  ended: { target: 'joins', one: true, link: null, subject: null },
   'member-of': { target: 'joins', one: false, link: 'member-of', subject: 'from' },
+  'parent-of': { target: 'joins', one: false, link: 'parent-of', subject: 'from' },
   'partner-of': { target: 'joins', one: false, link: 'partner-of', subject: 'from', both: true },
   'associated-with': { target: 'joins', one: false, link: 'associated-with', subject: 'from', both: true },
   owns: { target: 'joins', one: false, link: 'owns', subject: 'from' },
@@ -85,10 +91,12 @@ function pushTo(map, key, value) {
  * The scene (`POST /walls/scene`) read once, ready to answer for any day.
  *
  * `waiting` keeps what a program proposed and nobody confirmed; it is never part of an answer.
+ * `claims` finds a statement by its id.
  */
 export function readFacts(scene) {
   const base = new Map();
   const said = new Map();
+  const byId = new Map();
   const units = new Set();
   const waiting = { links: [], statements: [] };
   const ties = Object.entries(STATES).filter(([, rule]) => rule.link);
@@ -120,42 +128,65 @@ export function readFacts(scene) {
       confidence: sureness(claim.confidence),
       link: null,
       statement: claim.id,
-      against: claim.contradicts ?? [],
       claim,
     };
+    byId.set(claim.id, entry);
     pushTo(said, keyOf(claim.states, claim.about), entry);
     if (rule.both && entry.target) pushTo(said, keyOf(claim.states, entry.target), { ...entry, target: claim.about });
     if (claim.states === 'part-of') units.add(claim.about);
   }
-  return { scene, base, said, units, waiting };
+  const against = new Map();
+  for (const entry of byId.values()) {
+    for (const id of entry.claim.contradicts ?? []) {
+      const other = byId.get(id);
+      if (!other) continue;
+      pushTo(against, entry.statement, other);
+      pushTo(against, id, entry);
+    }
+  }
+  const claims = new Map([...byId].map(([id, entry]) => [id, entry.claim]));
+  return { scene, base, said, against, claims, units, waiting };
 }
 
 const holds = (entry, day) =>
   entry.confidence !== RULED_OUT && (entry.from === null || entry.from <= day) && (entry.to === null || day <= entry.to);
-const clash = (a, b) => a.against?.includes(b.statement) || b.against?.includes(a.statement);
+/** What contradicts a statement, whichever of the two said so. */
+const clashing = (facts, entry) => (entry.statement && facts.against.get(entry.statement)) || [];
+const clash = (facts, a, b) => clashing(facts, a).some((other) => other.statement === b.statement);
 /** The latest start first, then the surer, then the one filed last. */
 const startsLast = (a, b) => (b.from ?? -Infinity) - (a.from ?? -Infinity) || b.confidence - a.confidence;
 
-function standing(entries, day) {
-  const held = entries.filter((entry) => holds(entry, day));
-  return held.filter((entry) => !held.some((other) => clash(entry, other) && other.confidence > entry.confidence));
+function standing(facts, entries, day) {
+  return entries.filter((entry) => holds(entry, day) && !clashing(facts, entry).some((other) => holds(other, day) && other.confidence > entry.confidence));
 }
+
+/** The statements about something else that contradict this one, and that it does not outweigh. */
+function rivalsElsewhere(facts, entry, day) {
+  return clashing(facts, entry)
+    .filter((other) => other.claim.about !== entry.claim.about && holds(other, day) && other.confidence >= entry.confidence)
+    .map(rival);
+}
+const rival = ({ target, statement, link, confidence, claim }) => ({ subject: claim?.about ?? null, target, statement, link, confidence });
 
 /**
  * The one answer for a tie a thing has one of: `{ target, since, until, confidence, statement,
  * link, disputed, rivals }`, or null when the case says nothing. A null `target` is an answer
- * too: the case says there is none from that day.
+ * too: the case says there is none from that day. A rival is `{ subject, target, statement, link,
+ * confidence }`, its `subject` another when the two statements are not about one thing.
  */
 export function heldAt(facts, states, subject, day) {
   const key = keyOf(states, subject);
-  const claims = standing(facts.said.get(key) ?? [], day);
+  const claims = standing(facts, facts.said.get(key) ?? [], day);
   let list = [...claims].reverse().sort(startsLast);
   if (!list.length) {
     list = (facts.base.get(key) ?? []).filter((entry) => entry.confidence !== RULED_OUT).sort((a, b) => b.confidence - a.confidence);
   }
   const [first, ...rest] = list;
   if (!first) return null;
-  const rivals = rest.filter((entry) => entry.target !== first.target && (clash(entry, first) || entry.from === first.from));
+  const rivals = rest
+    .filter((entry) => entry.target !== first.target && (clash(facts, entry, first) || entry.from === first.from))
+    .map((entry) => ({ ...rival(entry), subject }))
+    .concat(rivalsElsewhere(facts, first, day));
   return {
     target: first.target,
     since: first.from,
@@ -164,7 +195,7 @@ export function heldAt(facts, states, subject, day) {
     statement: first.statement,
     link: first.link,
     disputed: rivals.length > 0,
-    rivals: rivals.map(({ target, statement, link, confidence }) => ({ target, statement, link, confidence })),
+    rivals,
   };
 }
 
@@ -177,17 +208,34 @@ export function heldAll(facts, states, subject, day) {
   const claims = facts.said.get(key) ?? [];
   const dated = new Set(claims.map((entry) => entry.target));
   const out = new Map();
-  for (const entry of standing(claims, day).sort(startsLast)) if (!out.has(entry.target)) out.set(entry.target, entry);
+  for (const entry of standing(facts, claims, day).sort(startsLast)) if (!out.has(entry.target)) out.set(entry.target, entry);
   for (const entry of facts.base.get(key) ?? []) {
     if (entry.confidence !== RULED_OUT && !dated.has(entry.target) && !out.has(entry.target)) out.set(entry.target, entry);
   }
-  return [...out.values()].map(({ target, from, to, confidence, statement, link }) => ({ target, since: from, until: to, confidence, statement, link }));
+  return [...out.values()].map((entry) => {
+    const rivals = clashing(facts, entry)
+      .filter((other) => holds(other, day) && other.confidence >= entry.confidence)
+      .map(rival);
+    const { target, from, to, confidence, statement, link } = entry;
+    return { target, since: from, until: to, confidence, statement, link, disputed: rivals.length > 0, rivals };
+  });
 }
 
-/** The days on which a tie's answer may change, in order. */
-function turns(entries) {
+/**
+ * How a unit or a company ended by that day, or null while it lasts: `{ how, into, since,
+ * statement, … }`, `how` 'destroyed', 'merged' (into `into`) or 'disbanded', and the rest `heldAt`'s.
+ */
+export function endAt(facts, id, day) {
+  const at = heldAt(facts, 'ended', id, day);
+  if (!at) return null;
+  const destroyed = facts.claims.get(at.statement)?.condition === 'destroyed';
+  return { ...at, how: destroyed ? 'destroyed' : at.target ? 'merged' : 'disbanded', into: at.target };
+}
+
+/** The days on which a tie's answer may change, in order: its own, and those of what contradicts it. */
+function turns(facts, entries) {
   const days = new Set();
-  for (const entry of entries) {
+  for (const entry of entries.flatMap((own) => [own, ...clashing(facts, own)])) {
     if (entry.confidence === RULED_OUT) continue;
     if (entry.from !== null) days.add(entry.from);
     if (entry.to !== null) days.add(entry.to + 1);
@@ -197,7 +245,7 @@ function turns(entries) {
 
 /** A one-at-a-time tie through time: `[{ from, to, ...heldAt }]`, `from` null before any date. */
 export function historyOf(facts, states, subject) {
-  const days = turns(facts.said.get(keyOf(states, subject)) ?? []);
+  const days = turns(facts, facts.said.get(keyOf(states, subject)) ?? []);
   const out = [];
   const add = (from, at) => {
     const last = out.at(-1);
@@ -246,9 +294,10 @@ export function treeAt(facts, day) {
  */
 export function kitAt(facts, unit, day) {
   const rows = new Map();
-  const claims = (facts.said.get(keyOf('equipped-with', unit)) ?? []).filter((entry) => entry.from === null || entry.from <= day);
+  const begun = (entry) => entry.from === null || entry.from <= day;
+  const claims = (facts.said.get(keyOf('equipped-with', unit)) ?? []).filter(begun);
   const counted = claims.filter(
-    (entry) => entry.confidence !== RULED_OUT && !claims.some((other) => clash(entry, other) && other.confidence > entry.confidence)
+    (entry) => entry.confidence !== RULED_OUT && !clashing(facts, entry).some((other) => begun(other) && other.confidence > entry.confidence)
   );
   for (const entry of counted.sort((a, b) => (a.from ?? -Infinity) - (b.from ?? -Infinity))) {
     if (!entry.target) continue;
