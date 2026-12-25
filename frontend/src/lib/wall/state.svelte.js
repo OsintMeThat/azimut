@@ -313,11 +313,14 @@ export function createWall() {
       } finally {
         gathering = null;
         if (steps.length && still(at)) {
-          did({
-            label,
-            undo: async () => { for (const step of [...steps].reverse()) await step.undo(); },
-            redo: async () => { for (const step of steps) await step.redo(); },
-          });
+          const turned = (way, list) => async () => {
+            try {
+              for (const step of list()) await step[way]();
+            } finally {
+              if (still(at)) await settle();
+            }
+          };
+          did({ label, undo: turned('undo', () => [...steps].reverse()), redo: turned('redo', () => steps) });
           await settle();
         }
       }

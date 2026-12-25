@@ -11,6 +11,8 @@ export const held = { entities: {}, links: [], statements: [], sources: {}, proo
 const CLAIM = { label: '', joins: null, at: null, value: null, when: null, count: null, condition: null, confidence: null, method: null, verbatim: null, cites: [], contradicts: [], status: 'confirmed', by: 'user' };
 const TYPES = ['person', 'organization', 'place', 'equipment-type', 'proof', 'social-post', 'claim', 'media'].map((type) => ({ type, label: type.replace(/^./, (letter) => letter.toUpperCase()), family: 'actor', attrs: type === 'person' ? [{ key: 'role', label: 'Role', kind: 'text' }, { key: 'aliases', label: 'Also known as', kind: 'text' }] : [] }));
 let count = 0;
+/** What each contradiction filed says: `link id → [the statement, what it contradicts]`. */
+const against = new Map();
 export const whenOf = (raw, ends) => (raw ? { raw, start: ends ? null : raw.slice(0, 10), end: ends ? raw.slice(0, 10) : raw.split('/')[1] ?? null } : null);
 const fields = (body) => ({
   ...('states' in body ? { states: body.states } : {}), ...('about' in body ? { about: body.about[0] } : {}), ...('joins' in body ? { joins: body.joins[0] ?? null } : {}), ...('at' in body ? { at: body.at[0] ?? null } : {}),
@@ -70,13 +72,18 @@ const answer = async (method, path, body) => {
   }
   if (path.endsWith('/links')) {
     const link = { id: `lnk${++count}`, type: body.type, from: body.from_id, to: body.to_id, nature: body.nature ?? null, confidence: null, status: 'confirmed' };
+    if (body.type === 'contradicts') against.set(link.id, [body.from_id, body.to_id]);
     if (body.type === 'contradicts') held.statements = held.statements.map((claim) => (claim.id === body.from_id ? { ...claim, contradicts: [...claim.contradicts, body.to_id] } : claim));
     else held.links = [...held.links, link];
     return link;
   }
   if (path.includes('/links/')) {
     const id = path.split('/').at(-1);
-    if (method === 'del') held.links = held.links.filter((link) => link.id !== id);
+    if (method === 'del') {
+      held.links = held.links.filter((link) => link.id !== id);
+      const [from, to] = against.get(id) ?? [];
+      held.statements = held.statements.map((claim) => (claim.id === from ? { ...claim, contradicts: claim.contradicts.filter((one) => one !== to) } : claim));
+    }
     else held.links = held.links.map((link) => (link.id === id ? { ...link, ...body } : link));
     return {};
   }

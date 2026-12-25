@@ -126,6 +126,20 @@ describe('undo', () => {
     expect(wall.state.spec.people.cards.new).toEqual({ x: 10, y: 10 });
   });
 
+  it('reads the case again once after several facts taken back as one, and after they are done again', async () => {
+    const wall = await opened();
+    await wall.together('Chose between two', async () => {
+      await wall.patchClaim('s1', { confidence: 'possible' });
+      await wall.tie({ type: 'contradicts', from: 's2', to: 's1' });
+    });
+    for (const turn of ['undo', 'redo']) {
+      calls.length = 0;
+      await wall[turn]();
+      expect(sent('post', '/walls/scene')).toHaveLength(1);
+      expect(sent('patch', '/timeline/claims/s1')).toHaveLength(1);
+    }
+  });
+
   it('waits for a write still on its way, and follows a tie filed again under another id', async () => {
     const wall = await opened();
     let n = 0;

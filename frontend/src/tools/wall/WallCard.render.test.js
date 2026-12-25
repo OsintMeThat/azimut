@@ -177,6 +177,11 @@ describe('what the wall does not know', () => {
     expect(held.statements.map((one) => one.confidence)).toEqual(['possible', 'probable']);
     expect(held.statements[1].contradicts).toEqual(['one']);
     expect(wall.state.sel).toEqual({ kind: 'statement', id: 'two' });
+    await wall.undo();
+    await settle();
+    expect(held.statements.map((one) => one.confidence)).toEqual([null, null]);
+    await press('gap');
+    expect(text(document.querySelector('[aria-label="Gaps"]'))).toContain('twelve minutes and 37 km apart');
   });
 
   it('leaves two sightings as they are, and does not ask again', async () => {
