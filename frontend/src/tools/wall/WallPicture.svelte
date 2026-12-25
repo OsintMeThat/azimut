@@ -31,6 +31,7 @@
   let whole = $state(true);
   let theme = $state(uiState.theme === 'light' ? 'light' : 'dark');
   let hideNames = $state(false);
+  let hideHomes = $state(false);
   let hideFaces = $state(false);
   let format = $state('png');
   let page = $state.raw(null);
@@ -51,7 +52,7 @@
   $effect(() => {
     if (bare) return;
     const mine = ++turn;
-    wallPicture({ wall, drawing, region: whole ? null : part, theme, names: !hideNames, faces: !hideFaces, title, known }).then(
+    wallPicture({ wall, drawing, region: whole ? null : part, theme, names: !hideNames, homes: !hideHomes, faces: !hideFaces, title, known }).then(
       (made) => { if (mine === turn) [page, error] = [made, '']; },
       (e) => { if (mine === turn) error = `The picture could not be drawn: ${e.message}`; },
     );
@@ -125,8 +126,12 @@
         {@render choice('Colours', [{ id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }], theme, (id) => (theme = id))}
         <h4>Hide in the file</h4>
         <label class="keep">
-          <input type="checkbox" bind:checked={hideNames} />
+          <input type="checkbox" bind:checked={hideNames} onchange={() => { if (hideNames) hideHomes = true; }} />
           <span>Names of people<small>Their accounts, phones and emails too</small></span>
+        </label>
+        <label class="keep">
+          <input type="checkbox" bind:checked={hideHomes} />
+          <span>Homes<small>Where they live: its name, its position, its picture</small></span>
         </label>
         <label class="keep">
           <input type="checkbox" bind:checked={hideFaces} />

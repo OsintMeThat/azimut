@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { dayOf, readFacts } from './day.js';
-import { cardsOfDrawing, hider, onScreen, readPictures, wallPicture } from './picture.js';
+import { homesOf } from './homes.js';
+import { cardsOfDrawing, hider, onScreen, readPictures, wallPicture, wholeOf } from './picture.js';
 import { emptySpec } from './spec.js';
 
 const person = (id, label, more = {}) => ({ id, type: 'person', label, attrs: {}, status: 'confirmed', picture: `images/${id}.png`, ...more });
@@ -23,7 +24,8 @@ function wallAt(day = '2016-09-03') {
   spec.day = day;
   spec.people.free = [{ id: 'n1', kind: 'note', text: 'Ask Ilen about the kiln', x: 0, y: 0 }];
   const facts = readFacts(SCENE);
-  return { facts, day: dayOf(day), nameOf: (id) => SCENE.entities[id]?.label ?? '', state: { caseId: 'c1', title: 'Harbour ring', spec, scene: SCENE } };
+  const wall = { facts, day: dayOf(day), nameOf: (id) => wall.state.scene.entities[id]?.label ?? '', state: { caseId: 'c1', title: 'Harbour ring', spec, scene: SCENE } };
+  return wall;
 }
 const read = vi.fn(async (src, { blurred }) => `data:image/jpeg;base64,${blurred ? 'BLUR' : 'FACE'}`);
 const draw = (more) => wallPicture({ wall: wallAt(), drawing: DRAWING, read, known: new Map(), ...more });
@@ -48,6 +50,41 @@ describe('the wall as a picture', () => {
     for (const said of ['Radko', 'Vescar', 'Kestrel', 'Ilen', 'Corin']) expect(`${page.svg} ${page.filename} ${page.title}`).not.toContain(said);
     expect(page.svg).toContain('41st Brigade');
     expect(page.svg).toContain('Names hidden');
+  });
+
+  it('hides where somebody lives: the place, its position, its picture, the tie, and a note that names it', async () => {
+    const wall = wallAt();
+    const lane = { id: 'lane', type: 'place', label: '8 Tannery Lane', attrs: {}, status: 'confirmed', picture: 'images/house.png', point: { lat: -41.6032, lon: 62.9817 } };
+    const scene = { ...SCENE, entities: { ...SCENE.entities, lane }, links: [...SCENE.links, { id: 'h', type: 'based-at', from: 'ilen', to: 'lane', nature: 'home', confidence: null, status: 'confirmed' }] };
+    Object.assign(wall.state, { scene });
+    wall.facts = readFacts(scene);
+    wall.state.spec.people.free[0].text = 'Watch 8 Tannery Lane on Monday';
+    const drawing = {
+      ...DRAWING, box: { ...DRAWING.box, w: 860 }, cards: [...DRAWING.cards, at('lane', 720, { kind: 'place', shape: 'place', under: '-41.6032, 62.9817' })],
+      edges: [...DRAWING.edges, { ...DRAWING.edges[0], id: 'h', from: 'ilen', to: 'lane', label: 'lives at' }],
+    };
+    read.mockClear();
+    const page = await wallPicture({ wall, drawing, read, known: new Map(), homes: false, title: 'Around 8 Tannery Lane' });
+    for (const said of ['Tannery', '41.60', '62.98', 'lives at', 'house.png']) expect(`${page.svg} ${page.filename} ${page.title} ${read.mock.calls}`).not.toContain(said);
+    // who it is, and that they have a place, is not hidden by this switch
+    expect(page.svg).toContain('Ilen');
+    expect(page.svg).toContain('Homes hidden');
+    expect(page.filename).toBe('Around 3 Sep 2016 Homes hidden');
+    expect((await wallPicture({ wall, drawing, read, known: new Map(), names: false, homes: false, faces: false })).filename).toBe('Harbour ring 3 Sep 2016 Names, homes and faces hidden');
+    // shown when nothing is hidden, so that the switch is what hides it
+    const whole = (await wallPicture({ wall, drawing, read, known: new Map() })).svg;
+    for (const said of ['Tannery', '-41.60', 'lives at']) expect(whole).toContain(said);
+  });
+
+  it('leaves a base on the page, without who lives at it', async () => {
+    const wall = wallAt();
+    const place = (id, label) => ({ id, type: 'place', label, attrs: {}, status: 'confirmed', picture: null, point: null });
+    const scene = { ...SCENE, entities: { ...SCENE.entities, osk: place('osk', 'Osk barracks'), kolm: place('kolm', 'Kolm yard') },
+      links: [{ id: 'b1', type: 'based-at', from: 'bde', to: 'osk', status: 'confirmed' }, { id: 'b2', type: 'based-at', from: 'ilen', to: 'osk', status: 'confirmed' }, { id: 'b3', type: 'based-at', from: 'bde', to: 'kolm', status: 'confirmed' }] };
+    Object.assign(wall.state, { scene });
+    wall.facts = readFacts(scene);
+    const cards = cardsOfDrawing(wall, { ...DRAWING, cards: [at('osk', 0, { under: 'Home of Ilen Corin' }), at('kolm', 200, { under: 'Base of 41st Brigade' })] }, { homes: homesOf(wall.facts) });
+    expect([...cards.values()].map(({ name, under }) => [name, under])).toEqual([['Osk barracks', ''], ['Kolm yard', 'Base of 41st Brigade']]);
   });
 
   it('shows who leads a unit of the order of battle, hidden with the names and the faces', async () => {
@@ -116,6 +153,16 @@ describe('what is on screen', () => {
     expect(onScreen(DRAWING, { x: -500, y: -500, w: 800, h: 2000 })).toEqual({ x: 0, y: 0, w: 300, h: 150 });
     expect(onScreen(DRAWING, { x: 5000, y: 0, w: 100, h: 100 })).toBe(null);
     expect(onScreen(DRAWING, null)).toBe(null);
+  });
+
+  it('holds a tie that goes over the cards, with its words', async () => {
+    const over = { ...DRAWING, edges: [...DRAWING.edges, { ...DRAWING.edges[0], id: 'r', path: 'M60 0Q300 -240 460 0', from: 'radko', to: 'bde', label: 'leads', lx: 280, ly: -120 }] };
+    expect(wholeOf(DRAWING)).toEqual(DRAWING.box);
+    const { x, y, w, h } = wholeOf(over);
+    expect([x, w, y < -130, y > -145, y + h]).toEqual([0, 700, true, true, 150]);
+    const [plain, page] = [await draw(), await draw({ drawing: over })];
+    expect(page.height - plain.height).toBe(Math.round(-y));
+    expect(onScreen(over, { x: 0, y: -100, w: 900, h: 200 })).toEqual({ x: 0, y: -100, w: 700, h: 200 });
   });
 });
 
