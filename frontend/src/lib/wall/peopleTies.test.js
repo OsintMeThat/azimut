@@ -1,0 +1,129 @@
+import { describe, expect, it } from 'vitest';
+import { dayOf, readFacts } from './day.js';
+import { along, curve, lanes, pastYears, rim, seats, tiesAt, weighed } from './peopleTies.js';
+import { emptySpec } from './spec.js';
+
+const entity = (id, type, label) => [id, { id, type, label, attrs: {}, status: 'confirmed' }];
+const scene = (over = {}) => ({
+  entities: Object.fromEntries([entity('radko', 'person', 'Radko Vescar'), entity('ilen', 'person', 'Ilen Vescar'), entity('luc', 'person', 'Luc Ammery'),
+    entity('b41', 'organization', '41st Brigade'), entity('b12', 'organization', '12th Brigade'), entity('sarne', 'place', 'Sarne barracks'), entity('ifv', 'equipment-type', 'Tracked carrier')]),
+  links: [], statements: [], ...over,
+});
+const onWall = (ids, more = {}) => {
+  const spec = emptySpec();
+  for (const id of ids) spec.people.cards[id] = { x: 0, y: 0 };
+  Object.assign(spec.people, more);
+  return spec;
+};
+const claim = (id, states, about, target, more = {}) => ({ id, states, about, joins: target, at: null, value: null, when: null, confidence: null, cites: [], contradicts: [], status: 'confirmed', label: '', ...more });
+const when = (start, end = null) => ({ raw: start, start, end, approx: false });
+const drawn = (over, spec, day = '2026-03-20', more = {}) => tiesAt({ facts: readFacts(scene(over)), spec, day: dayOf(day), ...more });
+const short = (ties) => ties.map((tie) => `${tie.from} ${tie.words} ${tie.to}`);
+
+describe('the ties drawn on a day', () => {
+  it('keeps those whose two ends are on the wall, in words', () => {
+    const links = [
+      { id: 'l1', type: 'associated-with', from: 'radko', to: 'ilen', nature: 'brother of', confidence: 3 },
+      { id: 'l2', type: 'leads', from: 'radko', to: 'b41', confidence: 2 },
+      { id: 'l3', type: 'leads', from: 'luc', to: 'b12' },
+      { id: 'l4', type: 'cites', from: 'radko', to: 'ilen' },
+    ];
+    expect(short(drawn({ links }, onWall(['radko', 'ilen', 'b41'])))).toEqual(['radko brother of ilen', 'radko leads b41']);
+  });
+
+  it('draws a dated tie only on the days it holds, and it takes the place of the undated one', () => {
+    const links = [{ id: 'l1', type: 'leads', from: 'ilen', to: 'b41' }];
+    const statements = [claim('s1', 'led-by', 'b41', 'radko', { when: when('2026-03-10', '2026-03-31') })];
+    const spec = onWall(['radko', 'ilen', 'b41']);
+    expect(short(drawn({ links, statements }, spec, '2026-03-01'))).toEqual(['ilen leads b41']);
+    expect(short(drawn({ links, statements }, spec, '2026-03-20'))).toEqual(['radko leads b41']);
+    expect(short(drawn({ links, statements }, spec, '2026-04-20', { show: { past: false } }))).toEqual(['ilen leads b41']);
+  });
+
+  it('draws what ended faint, with its years, until Past ties is off', () => {
+    const statements = [claim('s1', 'partner-of', 'ilen', 'luc', { value: 'married', when: when('2009-05-01', '2018-02-01') }), claim('s2', 'member-of', 'luc', 'b41', { when: when('2025-01-01', '2025-06-01') })];
+    const spec = onWall(['luc', 'ilen', 'b41']);
+    const ties = drawn({ statements }, spec);
+    expect(ties.map((tie) => [tie.words, tie.past])).toEqual([['married to, 2009 to 2018', true], ['member of, 1 Jan 2025 to 1 Jun 2025', true]]);
+    expect(drawn({ statements }, spec, '2026-03-20', { show: { past: false } })).toEqual([]);
+    expect(drawn({ statements }, spec, '2026-03-20', { show: { past: false }, picked: 's1' })).toHaveLength(1);
+    expect(short(drawn({ statements }, spec, '2010-01-01'))).toEqual(['ilen married to luc']);
+    expect(pastYears(null, dayOf('2018-02-01'))).toBe('until 2018');
+  });
+
+  it('ends one that another took the place of, and says nothing of one that holds again', () => {
+    const statements = [claim('s1', 'part-of', 'b12', 'b41', { when: when('2014-01-01') }), claim('s2', 'part-of', 'b12', 'b9', { when: when('2020-01-01') }),
+      claim('s3', 'member-of', 'luc', 'b41', { when: when('2010-01-01', '2012-01-01') }), claim('s4', 'member-of', 'luc', 'b41', { when: when('2020-01-01') })];
+    const entities = Object.fromEntries([entity('b9', 'organization', '9th Brigade'), entity('b12', 'organization', '12th Brigade'), entity('b41', 'organization', '41st Brigade'), entity('luc', 'person', 'Luc Ammery')]);
+    expect(drawn({ statements, entities }, onWall(['b9', 'b12', 'b41', 'luc'])).map((tie) => [tie.from, tie.words, tie.to, tie.past])).toEqual([
+      ['b12', 'part of', 'b9', false], ['luc', 'member of', 'b41', false], ['b12', 'part of, 2014 to 2019', 'b41', true],
+    ]);
+  });
+
+  it('says where somebody lives, works and was seen, each its own way', () => {
+    const links = [{ id: 'l1', type: 'based-at', from: 'luc', to: 'sarne', nature: 'work' }];
+    const seen = (id, raw) => claim(id, 'seen-at', 'radko', null, { at: 'sarne', when: { raw, start: raw.slice(0, 10), end: raw.slice(0, 10), approx: false } });
+    const statements = [claim('s1', 'based-at', 'ilen', null, { at: 'sarne', value: 'home', when: when('2020-01-01') }), seen('v1', '2025-11-14T19:40:00Z'), seen('v2', '2025-11-02')];
+    const spec = onWall(['luc', 'radko', 'ilen', 'sarne']);
+    const ties = drawn({ links, statements }, spec);
+    expect(short(ties)).toEqual(['luc works at sarne', 'ilen lives at sarne', 'radko seen 14 Nov 2025, 19:40, 2 times sarne']);
+    expect(ties.at(-1)).toMatchObject({ seen: true, past: true, id: 'v1' });
+    // a sighting says nothing of the days before it
+    expect(short(drawn({ links, statements }, spec, '2025-11-01'))).toEqual(['luc works at sarne', 'ilen lives at sarne']);
+  });
+
+  it('adds since when once everything is asked for', () => {
+    const statements = [claim('s1', 'member-of', 'luc', 'b41', { value: 'accountant', when: when('2025-01-01') })];
+    expect(short(drawn({ statements }, onWall(['luc', 'b41']), '2026-03-20', { show: { dates: true } }))).toEqual(['luc accountant at, since 1 Jan 2025 b41']);
+  });
+
+  it('strikes what is ruled out, marks what is disputed, and sets a proposal apart', () => {
+    const links = [{ id: 'l1', type: 'associated-with', from: 'luc', to: 'radko', confidence: -1 }, { id: 'l2', type: 'owns', from: 'ilen', to: 'b12', status: 'suggested' }];
+    const statements = [claim('s1', 'led-by', 'b41', 'radko', { when: when('2026-03-01') }), claim('s2', 'led-by', 'b41', 'ilen', { when: when('2026-03-01') })];
+    const spec = onWall(['luc', 'radko', 'ilen', 'b12', 'b41']);
+    const ties = Object.fromEntries(drawn({ links, statements }, spec).map((tie) => [tie.id, tie]));
+    expect(ties.l1.confidence).toBe(-1);
+    expect(ties.l2.waiting).toBe(true);
+    expect([ties.s1.disputed, ties.s2.disputed]).toEqual([true, true]);
+    expect(drawn({ links, statements }, spec, '2026-03-20', { show: { waiting: false, sure: [-1] } }).map((tie) => tie.id)).toEqual(['s1', 's2']);
+  });
+
+  it('says once what a unit has of a model, and what it lost', () => {
+    const statements = [claim('k1', 'equipped-with', 'b41', 'ifv', { count: 31, when: when('2026-02-01') }), claim('k2', 'equipped-with', 'b41', 'ifv', { count: 2, condition: 'destroyed', when: when('2026-03-01') })];
+    expect(short(drawn({ statements }, onWall(['b41', 'ifv'])))).toEqual(['b41 lost 2 of 31 ifv']);
+    expect(short(drawn({ statements }, onWall(['b41', 'ifv']), '2026-02-10'))).toEqual(['b41 has 31 ifv']);
+  });
+
+  it('adds the lines of the wall itself, and leaves out what was hidden here', () => {
+    const links = [{ id: 'l1', type: 'leads', from: 'radko', to: 'b41' }];
+    const spec = onWall(['radko', 'b41'], {
+      hidden: ['l1'],
+      free: [{ id: 't1', kind: 'theory', text: 'He knew', x: 0, y: 0 }],
+      lines: [{ id: 'w1', from: 'radko', to: 't1', text: '', side: 1 }, { id: 'w2', from: 'gone', to: 't1', text: '', side: 1 }],
+    });
+    expect(short(drawn({ links }, spec))).toEqual(['radko speaks for t1']);
+    expect(weighed('t1', spec.people.lines)).toEqual({ pro: 2, con: 0 });
+  });
+});
+
+describe('the curve of a tie', () => {
+  const a = { x: 0, y: 0, w: 100, h: 60, round: false };
+  const b = { x: 400, y: 0, w: 100, h: 60, round: false };
+  it('leaves and lands on the edges of the cards', () => {
+    const route = curve(a, b);
+    expect(route.p.x).toBeGreaterThan(100);
+    expect(route.q.x).toBeLessThan(400);
+    expect(along(route, 0)).toEqual(route.p);
+    expect(rim({ x: 0, y: 0, w: 92, h: 92, round: true }, { x: 500, y: 46 }, 0)).toEqual({ x: 92, y: 46 });
+  });
+  it('spreads several ties between the same two cards, whichever way each reads', () => {
+    const at = lanes([{ key: '1', from: 'a', to: 'b' }, { key: '2', from: 'b', to: 'a' }, { key: '3', from: 'a', to: 'c' }]);
+    expect([at.get('1'), at.get('2'), at.get('3')]).toEqual([-0.5, -0.5, 0]);
+    expect(curve(a, b, -0.5).c.y).not.toBe(curve(b, a, -0.5).c.y);
+  });
+  it('moves the words off a card they would cover', () => {
+    const route = { key: 'r', ...curve(a, b) };
+    expect(seats([route], [a, b], () => 60).get('r')).toBe(0.5);
+    expect(seats([route], [a, b, { x: 215, y: 0, w: 70, h: 60 }], () => 60).get('r')).not.toBe(0.5);
+  });
+});

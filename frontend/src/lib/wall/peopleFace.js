@@ -18,3 +18,7 @@ export function hueOf(label) {
   for (const char of String(label ?? '')) sum = (sum * 31 + char.codePointAt(0)) >>> 0;
   return sum % 360;
 }
+
+const NOBODY_KNOWN = /^(?:unknown|unidentified|unnamed|somebody|someone|name unknown)\b/i;
+/** Whether somebody is there for having been seen, their name still to be found. */
+export const isUnknown = (entity) => entity?.type === 'person' && NOBODY_KNOWN.test(String(entity.label ?? '').trim());
