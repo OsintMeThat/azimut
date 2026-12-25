@@ -163,6 +163,46 @@ describe('undo', () => {
     expect(sent('del', '/links/link-2')).toHaveLength(1);
   });
 
+  it('never deletes a tie the case held before: Undo gives back its words and its place among the proposals', async () => {
+    const wall = await opened();
+    const answered = (row, now = {}) => { answers['post /api/cases/c1/links'] = { ...fixture.scene.links.find((link) => link.id === row), ...now }; };
+    // held as it is, rating included: nothing was done
+    answered('l4');
+    expect((await wall.tie({ type: 'leads', from: 'radko', to: 'b41', confidence: 1 })).id).toBe('l4');
+    expect([wall.canUndo, sent('patch', '/links')]).toEqual([false, []]);
+    // one off the wall counts too
+    answers['post /api/cases/c1/links'] = { id: 'l90', type: 'part-of', from: 'bn21', to: 'b30', nature: null };
+    await wall.tie({ type: 'part-of', from: 'bn21', to: 'b30' });
+    expect(wall.canUndo).toBe(false);
+    // given words it did not have
+    answered('l9', { nature: 'married' });
+    await wall.tie({ type: 'partner-of', from: 'radko', to: 'oren', nature: 'married' });
+    await wall.undo();
+    expect(sent('patch', '/links')).toEqual([['patch', '/links/l9', { nature: null }]]);
+    await wall.redo();
+    expect(sent('post', '/links').at(-1)[2]).toEqual({ from_id: 'radko', to_id: 'oren', type: 'partner-of', nature: 'married' });
+    calls.length = 0;
+    // proposed until then
+    answered('l11', { status: 'confirmed' });
+    await wall.tie({ type: 'part-of', from: 'bn5', to: 'army' });
+    await wall.undo();
+    expect(sent('patch', '/links')).toEqual([['patch', '/links/l11', { status: 'suggested' }]]);
+    expect(sent('del', '/links')).toEqual([]);
+  });
+
+  it('puts a tie right towards one the case held already, and Undo gives back the wrong one alone', async () => {
+    const wall = await opened();
+    answers['post /api/cases/c1/links'] = fixture.scene.links.find((link) => link.id === 'l7');
+    await wall.together('Corrected a tie', async () => {
+      await wall.tie({ type: 'part-of', from: 'bn5', to: 'b41', confidence: 2 });
+      await wall.untie('l6');
+    });
+    calls.length = 0;
+    answers['post /api/cases/c1/links'] = { id: 'l6b' };
+    await wall.undo();
+    expect(calls.filter(([, path]) => path.startsWith('/links'))).toEqual([['post', '/links', { from_id: 'bn5', to_id: 'b12', type: 'part-of' }]]);
+  });
+
   it('leaves nothing behind when the second half of an act is refused', async () => {
     const wall = await opened();
     answers['patch /api/cases/c1/links'] = refuse(400, 'too long');

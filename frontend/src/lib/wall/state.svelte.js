@@ -669,7 +669,8 @@ export function createWall() {
 
   /**
    * Run one act on the case, read the scene again, and remember how to take it back. `go`
-   * answers `{ value, undo, redo }`; several acts made one go through `together`.
+   * answers `{ value, undo, redo }`, the value alone when the case held all of it already; several
+   * acts made one go through `together`.
    */
   function act(label, go) {
     const stopped = halted();
@@ -683,7 +684,7 @@ export function createWall() {
         else if (!gathering) await settle();
       };
       if (still(at)) {
-        did(gathering ? { label, undo: done.undo, redo: done.redo } : { label, undo: turned('undo'), redo: turned('redo') });
+        if (done.undo) did(gathering ? { label, undo: done.undo, redo: done.redo } : { label, undo: turned('undo'), redo: turned('redo') });
         if (!gathering) await settle();
       } else reloadCaseSoon();
       return done.value;
@@ -737,9 +738,10 @@ export function createWall() {
     });
   }
 
-  async function fileLink(at, { type, from, to, nature = null, confidence = null }) {
+  /** `held` are the ties the case had: it holds one undated tie of a kind for a pair, and answers that one. */
+  async function fileLink(at, { type, from, to, nature = null, confidence = null }, held = []) {
     const link = await api.post(`${at.case}/links`, { from_id: from, to_id: to, type, ...(nature ? { nature } : {}) });
-    if (confidence === null) return link;
+    if (confidence === null || held.some((one) => one.id === link.id)) return link;
     return orNothing(() => api.patch(`${at.case}/links/${link.id}`, { confidence }), () => api.del(`${at.case}/links/${link.id}`));
   }
   /** The rest of an act of several writes: refused, what it had filed is taken back. */
@@ -752,14 +754,33 @@ export function createWall() {
     }
   }
 
-  /** Tie two entities with no date: `{ type, from, to, nature?, confidence? }`. Answers the link. */
+  /**
+   * Tie two entities with no date: `{ type, from, to, nature?, confidence? }`. Answers the link. One
+   * the case held already keeps its rating, and Undo gives it back as it was: there is no step of
+   * Undo when nothing of it changed.
+   */
   function tie(link) {
+    const held = known.scene.links;
     return act('Tied two cards', async (at) => {
-      const filed = await fileLink(at, link);
-      return {
+      const filed = await fileLink(at, link, held);
+      const was = held.find((one) => one.id === filed.id);
+      if (!was) return {
         value: filed,
         undo: () => api.del(`${at.case}/links/${nowId(filed.id)}`),
         redo: async () => { const last = nowId(filed.id); renamed.set(last, (await fileLink(at, link)).id); },
+      };
+      const put = (body) => api.patch(`${at.case}/links/${nowId(was.id)}`, body);
+      const worded = (was.nature ?? null) !== (filed.nature ?? null);
+      const proposed = was.status === 'suggested';
+      if (!worded && !proposed) return { value: filed };
+      return {
+        value: filed,
+        undo: async () => {
+          if (worded) await put({ nature: was.nature ?? null });
+          // on its own: what is confirmed is not reworded by a proposal
+          if (proposed) await put({ status: 'suggested' });
+        },
+        redo: () => fileLink(at, link, held),
       };
     });
   }
