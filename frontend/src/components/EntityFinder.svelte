@@ -8,6 +8,9 @@
    * every row says what it is: its picture when it has one, its type, the kind of
    * file, its folder and the day it came in. The newest come first when asked, which
    * is where the source being cited usually is.
+   *
+   * Enter takes the marked row, and none is marked until something is typed or an arrow
+   * pressed: a list just opened has been read by nobody.
    */
   import { api } from '../lib/api.js';
   import { buildCatalogQuery } from '../lib/catalog.js';
@@ -35,6 +38,8 @@
     /** Enter on a name nothing in the case has. */
     onnone,
     onclose,
+    /** Drawn in place of the list, while what is typed is no name of the case's. */
+    instead = null,
   } = $props();
 
   const PAGE = 30;
@@ -43,7 +48,10 @@
   let rows = $state([]);
   let more = $state(false);
   let loading = $state(false);
-  let active = $state(0);
+  /** The marked row, -1 while nobody chose one. */
+  let active = $state(-1);
+  /** Enter pressed while the answer to what was typed is still on its way. */
+  let entered = false;
   let summary = $state(null);
   let input = $state();
   let seq = 0;
@@ -70,8 +78,10 @@
   $effect(() => {
     const term = query.trim();
     const wanted = kind ? [kind] : types;
-    if (!caseId || !wanted.length) return;
+    if (!caseId || !wanted.length || instead) return;
     const mine = ++seq;
+    entered = false;
+    if (!term) active = -1;
     loading = true;
     api
       .get(buildCatalogQuery(caseId, { types: wanted, query: term || undefined, limit: PAGE, order, previews: true,
@@ -81,13 +91,14 @@
         if (mine !== seq) return;
         rows = page.items ?? [];
         more = Boolean(page.next_cursor);
-        active = 0;
+        active = term ? 0 : -1;
+        loading = false;
+        if (entered) enter();
       })
       .catch(() => {
-        if (mine === seq) rows = [];
-      })
-      .finally(() => {
-        if (mine === seq) loading = false;
+        if (mine !== seq) return;
+        rows = [];
+        loading = false;
       });
   });
 
@@ -128,18 +139,25 @@
     if (entity) onpick?.(entity);
   }
 
+  function enter() {
+    // the rows on screen answer to what was typed before
+    entered = loading && Boolean(query.trim());
+    if (entered) return;
+    if (!shown.length && query.trim()) onnone?.();
+    else pick(shown[active]);
+  }
+
   function onkeydown(event) {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       if (!shown.length) return;
       const step = event.key === 'ArrowDown' ? 1 : -1;
-      active = (active + step + shown.length) % shown.length;
+      active = active < 0 ? (step > 0 ? 0 : shown.length - 1) : (active + step + shown.length) % shown.length;
       input?.closest('.finder')?.querySelectorAll('[role="option"]')[active]?.scrollIntoView?.({ block: 'nearest' });
     } else if (event.key === 'Enter') {
       event.preventDefault();
       event.stopPropagation();
-      if (!shown.length && !loading && query.trim()) onnone?.();
-      else pick(shown[active]);
+      enter();
     } else if (event.key === 'Escape' && onclose) {
       event.preventDefault();
       event.stopPropagation();
@@ -163,6 +181,7 @@
     />
   </div>
 
+  {#if instead}{@render instead()}{:else}
   {#if kinds.length > 1}
     <div class="kinds" role="group" aria-label="Kinds">
       <button class:on={!kind} aria-pressed={!kind} onclick={() => { kind = ''; mediaKind = ''; }}>All</button>
@@ -189,7 +208,7 @@
         role="option"
         aria-selected={index === active}
         class:active={index === active}
-        onpointerenter={() => (active = index)}
+        onpointermove={() => { if (active >= 0) active = index; }}
         onpointerdown={(event) => { event.preventDefault(); pick(entity); }}
       >
         <span class="picture">
@@ -215,6 +234,7 @@
       <li class="none">More below these {shown.length}: type a few letters to narrow</li>
     {/if}
   </ul>
+  {/if}
 </div>
 
 <style>
@@ -238,7 +258,7 @@
     display: grid; grid-template-columns: 48px minmax(0, 1fr); align-items: center; gap: 10px;
     padding: 7px 6px; border-radius: var(--r-sm); cursor: pointer; color: var(--text-2);
   }
-  .rows li.active { background: var(--bg-3); color: var(--text-1); }
+  .rows li:not(.none):hover, .rows li.active { background: var(--bg-3); color: var(--text-1); }
   .rows li.none { display: block; padding: 10px; color: var(--text-3); font-size: var(--fs-xs); text-align: center; cursor: default; }
   .picture {
     width: 48px; height: 36px; display: grid; place-items: center; overflow: hidden;
