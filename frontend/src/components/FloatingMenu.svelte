@@ -6,7 +6,8 @@
    * Portalled out of every panel, since a menu opened inside a scrolling one is
    * cut by it, and kept whole inside the window (`lib/floatingPlace.js`). A press
    * outside it or Escape closes it; a press on its opener is left to the opener,
-   * which closes it by toggling.
+   * which closes it by toggling. One with words typed in it `stays` through a press
+   * outside, which would lose them.
    *
    * Items take the `fm-*` classes styled here, so every floating menu reads the
    * same: `fm-item` (a row, `danger` for one that removes), `fm-head`, `fm-sep`
@@ -18,7 +19,7 @@
   import { portal } from '../lib/fullscreen.js';
   import { placeFloating } from '../lib/floatingPlace.js';
 
-  let { anchor = null, at = null, width = 220, align = 'start', below = false, clear = null, label, role = 'menu', column = false, onclose, children } = $props();
+  let { anchor = null, at = null, width = 220, align = 'start', below = false, clear = null, label, role = 'menu', column = false, stays = false, onclose, children } = $props();
   let node = $state(null);
   let place = $state({ left: -9999, top: -9999, maxHeight: 480 });
 
@@ -40,7 +41,7 @@
     // picker inside a right-click menu): it stays open under it.
     const press = (event) => {
       const target = event.target;
-      if (node.contains(target) || anchor?.contains?.(target) || target?.closest?.('.float-menu')) return;
+      if (node.contains(target) || anchor?.contains?.(target) || target?.closest?.('.float-menu') || stays) return;
       onclose?.();
     };
     const key = (event) => {
