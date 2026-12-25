@@ -25,7 +25,7 @@ from typing import Any
 from . import links as link_engine
 from . import statements
 from .countries import COUNTRY_NAMES_EN, name_for
-from .wallexchange import STATED, ExchangeError, Parcel, line, temporal, web
+from .wallexchange import STATED, ExchangeError, Parcel, line, name_of, temporal, web
 from .wallexchange_table import state, taken, tie_words
 
 MAX_FILE_BYTES = 64 * 1024 * 1024
@@ -201,7 +201,7 @@ def _entities(data: bytes) -> list[dict[str, Any]]:
         held = next((value for key in ("entities", "results") if isinstance(value := held[0].get(key), list)), [])
     if len(held) > MAX_LINES:
         raise ExchangeError("this file holds more than a wall can", 413)
-    found = [one for one in held if isinstance(one, dict) and isinstance(one.get("schema"), str)
+    found = [{**one, "id": name_of(one["id"])} for one in held if isinstance(one, dict) and isinstance(one.get("schema"), str)
              and isinstance(one.get("properties"), dict) and isinstance(one.get("id"), str)]
     if not found:
         raise ExchangeError("this is not a FollowTheMoney file")
@@ -267,7 +267,7 @@ def _thing(parcel: Parcel, entity: dict[str, Any]) -> None:
 def _tie(parcel: Parcel, entity: dict[str, Any]) -> None:
     schema = entity["schema"]
     first, last, verb = _TIED[schema]
-    start, end = _first(entity, first), _first(entity, last)
+    start, end = name_of(_first(entity, first)), name_of(_first(entity, last))
     words, nature = _first(entity, "relationship", "role"), ""
     if schema == "Ownership" and not words and (share := _first(entity, "percentage")):
         words = f"{share.rstrip(' %')} %"

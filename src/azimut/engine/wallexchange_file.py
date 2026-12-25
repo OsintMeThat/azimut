@@ -27,7 +27,7 @@ from pydantic import ValidationError
 
 from .. import __version__
 from .walls import WallSpec
-from .wallexchange import SAID, ExchangeError, Parcel, line, redrawn, text
+from .wallexchange import SAID, ExchangeError, Parcel, crowded, line, name_of, redrawn, text
 
 FORMAT = "azimut-wall"
 VERSION = 1
@@ -119,10 +119,11 @@ def _ids(value: Any) -> list[str]:
 
 def read(data: bytes) -> Parcel:
     """The parcel a file holds, or `ExchangeError` in a sentence."""
+    if crowded(data, MAX_PARTS):
+        raise ExchangeError("this wall file is larger than a wall can be", 413)
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            entries = archive.infolist()
-            if len(entries) > MAX_PARTS or sum(max(0, entry.file_size) for entry in entries) > MAX_UNZIPPED_BYTES:
+            if sum(max(0, entry.file_size) for entry in archive.infolist()) > MAX_UNZIPPED_BYTES:
                 raise ExchangeError("this wall file is larger than a wall can be", 413)
             manifest = _json(_part(archive, MANIFEST, MAX_MANIFEST_BYTES))
             if not isinstance(manifest, dict) or manifest.get("format") != FORMAT or not isinstance(manifest.get("files"), dict):
@@ -152,24 +153,27 @@ def read(data: bytes) -> Parcel:
 
 def _parcel(body: dict[str, Any], parts: dict[str, bytes]) -> Parcel:
     parcel = Parcel("wall", title=line(body.get("title"), 120), sender=line(body.get("sender"), 120), word=text(body.get("word"), 2000))
+    #: By part: `write` stores a picture once for every card that has it.
+    redone: dict[str, bytes | None] = {}
     for entity in _rows(body.get("entities")):
-        ident, attrs = str(entity.get("id") or ""), entity.get("attrs")
+        ident, attrs = name_of(entity.get("id")), entity.get("attrs")
         if not ident or not parcel.add_thing(ident, str(entity.get("type") or ""), entity.get("label"), attrs if isinstance(attrs, dict) else {}):
             continue
-        picture = parts.get(str(entity.get("picture") or ""))
-        redone = redrawn(picture) if picture else None
-        if redone is not None:
-            parcel.pictures[ident] = redone
+        part = str(entity.get("picture") or "")
+        if part in parts and part not in redone:
+            redone[part] = redrawn(parts[part])
+        if picture := redone.get(part):
+            parcel.pictures[ident] = picture
     for source in _rows(body.get("sources")):
-        parcel.add_source(str(source.get("id") or ""), source.get("label"), by=source.get("by"), at=source.get("at"),
+        parcel.add_source(name_of(source.get("id")), source.get("label"), by=source.get("by"), at=source.get("at"),
                           reliability=source.get("reliability"), url=source.get("url"), witness=source.get("witness"), who=source.get("who"))
     for tie in _rows(body.get("ties")):
-        parcel.add_tie(str(tie.get("type") or ""), str(tie.get("from") or ""), str(tie.get("to") or ""),
+        parcel.add_tie(str(tie.get("type") or ""), name_of(tie.get("from")), name_of(tie.get("to")),
                        confidence=tie.get("confidence"), nature=tie.get("nature"), cites=_ids(tie.get("cites")))
     for one in _rows(body.get("statements")):
         other = one.get("joins") or one.get("at")
         parcel.add_statement(
-            str(one.get("states") or ""), str(one.get("about") or ""), str(other) if other else None, value=one.get("value"),
+            str(one.get("states") or ""), name_of(one.get("about")), name_of(other) if other else None, value=one.get("value"),
             **{key: one.get(key) for key in SAID if key not in ("states", "value")},
             cites=_ids(one.get("cites")), contradicts=_ids(one.get("contradicts")), ident=line(one.get("id"), 64), label=one.get("label"),
         )

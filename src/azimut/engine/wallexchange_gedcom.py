@@ -275,6 +275,8 @@ class _Record:
     value: str = ""
     ref: str = ""
     under: list["_Record"] = field(default_factory=list)
+    #: The lines that carry its value on, joined once they are all read.
+    more: list[str] = field(default_factory=list)
 
     def all(self, *tags: str) -> list["_Record"]:
         return [one for one in self.under if one.tag in tags]
@@ -328,6 +330,7 @@ _LINE = re.compile(r"^\s*(\d{1,2})\s+(?:(@[^@]+@)\s*)?([A-Za-z0-9_]+)(?: (.*))?$
 def _records(words: str) -> list[_Record]:
     """The file's records. A line that is none continues the one before: programs break notes so."""
     top: list[_Record] = []
+    every: list[_Record] = []
     stack: list[tuple[int, _Record]] = []
     lines = re.split(r"\r\n|\n|\r", words)
     if len(lines) > MAX_LINES:
@@ -336,7 +339,7 @@ def _records(words: str) -> list[_Record]:
         found = _LINE.match(raw)
         if found is None:
             if stack and raw.strip():
-                stack[-1][1].value += "\n" + raw.strip()
+                stack[-1][1].more += ("\n", raw.strip())
             continue
         level, tag = int(found[1]), found[3].upper()
         value = found[4] or ""
@@ -347,11 +350,14 @@ def _records(words: str) -> list[_Record]:
         if level > MAX_LEVEL or (level and not stack):
             continue
         if tag in ("CONT", "CONC") and stack:
-            stack[-1][1].value += ("\n" if tag == "CONT" else "") + value
+            stack[-1][1].more += ("\n" if tag == "CONT" else "", value)
             continue
         record = _Record(tag, value, found[2] or "")
         (stack[-1][1].under if stack else top).append(record)
+        every.append(record)
         stack.append((level, record))
+    for record in every:
+        record.value = "".join((record.value, *record.more))
     return top
 
 
@@ -380,10 +386,15 @@ def date_in(value: str) -> tuple[str | None, bool]:
         return None, bool(value.strip())
     pair = re.match(r"^(?:BET\.?|FROM)\s+(.+?)\s+(?:AND|TO)\s+(.+)$", words, re.IGNORECASE)
     if pair:
-        start, end = date_in(pair[1])[0], date_in(pair[2])[0]
+        start, end = _side(pair[1])[0], _side(pair[2])[0]
         if start and end:
             return temporal(f"{start}/{end}") or start, False
         return start or end, True
+    return _side(words)
+
+
+def _side(words: str) -> tuple[str | None, bool]:
+    """One date with the word before it, a range inside a range being none."""
     lead = _WORD.match(words)
     found = _one_date(words[lead.end():] if lead else words)
     if found is None:

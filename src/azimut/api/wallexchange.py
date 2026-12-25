@@ -84,6 +84,8 @@ class AskedIn(BaseModel):
     roles: list[Annotated[str, Field(max_length=20)]] | None = Field(default=None, max_length=1000)
     encoding: str = Field(default="", max_length=20)
     tab: str = Field(default="", max_length=200)
+    #: For the dates of a table that read two ways: 03/04 is the 3rd of April.
+    day_first: bool | None = None
     sender: str = Field(default="", max_length=120)
     #: A match made or undone by hand: the case's entity, or none for a thing it does not have.
     matches: dict[Ident, CaseId | None] = Field(default_factory=dict, max_length=wallexchange.MAX_THINGS)
@@ -203,6 +205,8 @@ def send_wall(case_id: str, name: str, body: SendIn) -> dict[str, Any]:
 def _format_of(data: bytes) -> str:
     """What a file is, by what it holds: its name proves nothing."""
     if data[:4] == b"PK\x03\x04":
+        if wallexchange.crowded(data):
+            raise ExchangeError("this file holds more parts than this can read", 413)
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
                 names = {entry.filename for entry in archive.infolist()[:2000]}
