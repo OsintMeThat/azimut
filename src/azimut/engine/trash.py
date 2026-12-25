@@ -37,6 +37,7 @@ from . import artifacts as artifact_engine
 from . import entity_images as entity_image_engine
 from . import inspectwork
 from . import links as link_engine
+from . import statements as statement_engine
 from . import thumbnails as thumbnail_engine
 
 
@@ -255,6 +256,11 @@ def restore(case: Case, group_id: str) -> dict[str, Any]:
             raise CaseError(
                 f"this routine draws on an area that is in the Trash; restore '{behind[0]}' first"
             )
+        behind = _ends_in_the_trash(case, payload)
+        if behind:
+            raise CaseError(
+                f"this claim ties two things and one is in the Trash; restore '{behind[0]}' first"
+            )
         group = case.update_trash_group(group_id, state="restoring")
         return _finish_restore(case, group)
 
@@ -292,6 +298,53 @@ def _areas_in_the_trash(case: Case, payload: dict[str, Any], root: Path) -> list
         if any(rel in wanted for rel, _slot in _moved(group.get("payload") or {})):
             labels.append(listed["label"])
     return labels
+
+
+def _ends_in_the_trash(case: Case, payload: dict[str, Any]) -> list[str]:
+    """The Trash groups holding an end of a tie a restored Claim states.
+
+    Back without it, *is part of 41st Brigade* would read as *is under no known
+    organization* (`engine/statements.py`). An end deleted for good is not asked for:
+    the Claim then comes back stating no tie (`_untie_the_lost`).
+    """
+    wanted = {end for ends in _lost_ends(case, payload).values() for end in ends}
+    if not wanted:
+        return []
+    wanted |= {moved["id"] for moved in case.entity_redirects(list(wanted)).values()}
+    return [
+        listed["label"] for listed in case.list_trash()
+        if any(
+            entity.get("id") in wanted
+            for entity in ((case.get_trash_group(listed["id"]) or {}).get("payload") or {}).get("entities") or []
+        )
+    ]
+
+
+def _lost_ends(case: Case, payload: dict[str, Any]) -> dict[str, list[str]]:
+    entities = list(payload.get("entities") or [])
+    returning = {entity["id"] for entity in entities}
+
+    def held(entity_id: str) -> bool:
+        if entity_id in returning or case.get_entity(entity_id) is not None:
+            return True
+        # Merged into another since: its connectors land on the survivor.
+        moved = case.entity_redirects([entity_id]).get(entity_id)
+        return moved is not None and case.get_entity(moved["id"]) is not None
+
+    return statement_engine.lost_ends(entities, list(payload.get("links") or []), held)
+
+
+def _untie_the_lost(case: Case, entities: list[dict[str, Any]], lost: set[str]) -> int:
+    """Leave as an ordinary Claim one whose tie no longer stands: an end is gone for good,
+    was merged into the other, or was retyped. Returns how many."""
+    untied = 0
+    for entity in entities:
+        if statement_engine.stated_by(entity) is None:
+            continue
+        if entity["id"] in lost or not statement_engine.fits(case, entity):
+            statement_engine.untie(case, str(entity["id"]))
+            untied += 1
+    return untied
 
 
 def purge(case: Case, group_id: str) -> None:
@@ -366,7 +419,9 @@ def _restore_files(case: Case, group: dict[str, Any]) -> None:
 def _restore_records(case: Case, group: dict[str, Any]) -> dict[str, int]:
     payload = group.get("payload") or {}
     entities: list[dict[str, Any]] = list(payload.get("entities") or [])
+    lost = set(_lost_ends(case, payload))
     result = case.reinsert(entities, list(payload.get("links") or []))
+    result["claims_untied"] = _untie_the_lost(case, entities, lost)
     result.update(case.reinsert_entity_images(list(payload.get("entity_images") or [])))
     result["analysis_views"] = case.reinsert_analysis_views(
         list(payload.get("analysis_views") or [])

@@ -21,7 +21,7 @@ from ..engine import entities as entity_engine
 from ..workspace import CaseError
 
 #: The verbs that must not close on themselves (`links._check_relation_cycle`).
-CYCLE_TYPES = (link_engine.PART_OF, link_engine.IN_NETWORK, link_engine.CITES)
+CYCLE_TYPES = link_engine.CYCLE_TYPES
 
 EntityRow = Callable[[sqlite3.Row], dict[str, Any]]
 LinkRow = Callable[[sqlite3.Row], dict[str, Any]]
@@ -127,7 +127,12 @@ def rewrite_view_spec(spec: dict[str, Any], old: str, new: str, label: str = "")
 
 
 def _reaches(conn: sqlite3.Connection, start: str, target: str, type_: str) -> bool:
-    """Whether `start` leads to `target` along links of one type."""
+    """Whether `start` leads to `target` along links of one type.
+
+    A line of descent runs through the Claims that state one too, and through nothing
+    ruled out or only proposed (`links.check_descent`, over rows).
+    """
+    descent = type_ == link_engine.PARENT_OF
     frontier = [start]
     seen: set[str] = set()
     while frontier:
@@ -137,12 +142,64 @@ def _reaches(conn: sqlite3.Connection, start: str, target: str, type_: str) -> b
         if current in seen:
             continue
         seen.add(current)
-        frontier.extend(
-            row["to_id"] for row in conn.execute(
-                "SELECT to_id FROM links WHERE from_id = ? AND type = ?", (current, type_)
-            )
-        )
+        for row in conn.execute(
+            "SELECT to_id, prov_status, confidence FROM links WHERE from_id = ? AND type = ?",
+            (current, type_),
+        ):
+            if descent and (row["prov_status"] == "suggested" or row["confidence"] == link_engine.REFUTED):
+                continue
+            frontier.append(row["to_id"])
+        if descent:
+            frontier.extend(_stated_children(conn, current))
     return False
+
+
+def _stated_children(conn: sqlite3.Connection, person_id: str) -> list[str]:
+    return [
+        row["child"] for row in conn.execute(
+            "SELECT child.to_id AS child, claim.attrs_json AS attrs_json"
+            " FROM links AS parent JOIN entities AS claim ON claim.id = parent.from_id"
+            " JOIN links AS child ON child.from_id = claim.id AND child.type = ?"
+            " WHERE parent.to_id = ? AND parent.type = ? AND claim.type = 'claim'"
+            " AND claim.prov_status != 'suggested'",
+            (link_engine.JOINS, person_id, link_engine.ABOUT),
+        )
+        if _descends(json.loads(row["attrs_json"]))
+    ]
+
+
+def _descends(attrs: dict[str, Any]) -> bool:
+    return attrs.get("states") == link_engine.PARENT_OF and attrs.get("confidence") != "refuted"
+
+
+def _statement_refusal(
+    conn: sqlite3.Connection, row: sqlite3.Row, claim: dict[str, Any], merged_id: str, survivor_id: str
+) -> str:
+    """Why a Claim that ties the merged subject to something cannot follow it, or ``""``.
+
+    ``row`` is one of its ends, still on the merged subject. A tie needs two things
+    (`engine/statements.py`), and a merge that made them one would leave a statement
+    nobody can read.
+    """
+    if row["type"] not in (link_engine.ABOUT, link_engine.JOINS):
+        return ""
+    attrs = claim.get("attrs") or {}
+    if not attrs.get("states"):
+        return ""
+    other_type = link_engine.JOINS if row["type"] == link_engine.ABOUT else link_engine.ABOUT
+    other = conn.execute(
+        "SELECT to_id FROM links WHERE from_id = ? AND type = ?", (row["from_id"], other_type)
+    ).fetchone()
+    if other is None or other["to_id"] == merged_id:
+        return ""
+    if other["to_id"] == survivor_id:
+        return "it ties the two together; delete it or restate it first"
+    if not _descends(attrs) or claim["provenance"]["status"] == "suggested":
+        return ""
+    parent, child = (
+        (survivor_id, other["to_id"]) if row["type"] == link_engine.ABOUT else (other["to_id"], survivor_id)
+    )
+    return "would make somebody their own ancestor" if _reaches(conn, child, parent, link_engine.PARENT_OF) else ""
 
 
 def merge_rows(
@@ -189,6 +246,10 @@ def merge_rows(
             target = entity_row(conn.execute("SELECT * FROM entities WHERE id = ?", (end,)).fetchone())
             if source["type"] not in spec.from_types or target["type"] not in spec.to_types:
                 refused.append({**link, "reason": "incompatible endpoints"})
+                continue
+            why = _statement_refusal(conn, row, source, merged_id, survivor_id)
+            if why:
+                refused.append({**link, "claim": source["label"], "reason": why})
                 continue
         elif row["type"] not in link_engine.CHAIN_TYPES:
             refused.append({**link, "reason": "unknown relation"})

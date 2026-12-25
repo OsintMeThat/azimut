@@ -12,7 +12,8 @@ again: nothing is dropped behind them.
   families that name something (`RETYPE_FAMILIES`). A place is a point and a claim
   is a statement, so neither changes, into or out of.
 - **Relations.** Every relation touching the subject is checked against the new
-  type, as `links.set_relation_type` checks a verb that changes.
+  type, as `links.set_relation_type` checks a verb that changes. So is every Claim
+  that states a tie of it.
 - **Photos.** A type with no gallery cannot take a subject that has photos.
 - **Fields.** Kept. A value the new type does not declare stays in ``attrs``, where
   Details shows it as kept from the earlier type; changing back makes it editable
@@ -30,6 +31,7 @@ from ..workspace import CaseError
 from . import artifacts as artifact_engine
 from . import entities as entity_engine
 from . import links as link_engine
+from . import statements as statement_engine
 
 #: The families whose types can change into one another.
 RETYPE_FAMILIES = frozenset({
@@ -95,6 +97,16 @@ def problems(case: CaseRepository, entity: dict[str, Any], new_type: str) -> lis
                 f"it {verb} {_reading(target)}" if ours_from
                 else f"{_reading(source)} {verb} it"
             )
+        elif not ours_from and statement_engine.stated_by(source) is not None:
+            # A dated tie fits its two ends as a relation does (`engine/statements.py`).
+            ends = {
+                type_: [changed if end["id"] == entity["id"] else end for end in held]
+                for type_, held in statement_engine.ends_of(case, str(source["id"])).items()
+            }
+            try:
+                statement_engine.check(source.get("attrs") or {}, ends)
+            except CaseError as exc:
+                reasons.append(f"{_reading(source)} would not fit it: {exc}")
 
     if not new_entry.image_gallery:
         photos = len(case.entity_images(str(entity["id"])))

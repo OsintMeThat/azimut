@@ -11,7 +11,7 @@ So this is the addition, over **the narrowing the analyst already set**. The sam
 chips, answered a second way rather than listed a second time: grouped by what each
 statement is ``about``, summed over ``count``, split by ``condition``.
 
-Four rules keep the number honest, and every one of them is a call the vocabulary
+Five rules keep the number honest, and every one of them is a call the vocabulary
 already made:
 
 **A statement ruled out is never inside a sum.** ``refuted`` reads *checked and
@@ -30,6 +30,11 @@ say which it meant. Per subject the sum is what the statements say; added across
 subjects it would spend one statement twice. So there is no grand total here, by
 construction — the reading answers *how many of this*, never *how many altogether*.
 
+**A statement that ties two things counts the one it says it counts.** *This unit is
+equipped with twelve of these* holds one number for two ends, and it is a number of the
+model: the unit's own row would otherwise read *12* beside the unit's name
+(``statements.COUNTS_ITS_OTHER_END``).
+
 **It counts observations, not objects.** Two videos of one destroyed vehicle are two
 statements, and folding them into one is the open ``same-as`` question (ONTOLOGY §4).
 Every number is therefore worded as statements and what they assert.
@@ -47,6 +52,7 @@ from typing import Any
 
 from ..repository import CaseRepository
 from . import entities, links
+from . import statements as statement_engine
 
 #: How many statements one reading adds up. A statement is analyst-typed, so a case
 #: reaching this has thousands of them and a total over the first two thousand would
@@ -118,13 +124,13 @@ def tally(
             "truncated": False, "unattributed": 0,
         }
 
-    held = {claim["id"] for claim in claims}
+    held = {claim["id"]: claim for claim in claims}
     subjects: dict[str, list[str]] = {}
-    for link in case.links_touching(list(held), types=[links.ABOUT]):
-        # `about` runs claim → subject, so the near end is the statement. Read off the
+    for link in case.links_touching(list(held), types=[links.ABOUT, links.JOINS]):
+        # Both run claim → subject, so the near end is the statement. Read off the
         # edge rather than assumed: an older case may hold a direction the current
         # registry would refuse, and it must not become a subject of itself.
-        if link["from"] in held and link["to"] not in held:
+        if link["from"] in held and link["to"] not in held and _counts(held[link["from"]], link["type"]):
             subjects.setdefault(link["from"], []).append(link["to"])
 
     rows: dict[str, dict[str, Any]] = {}
@@ -173,21 +179,35 @@ def for_subject(
     if subject is None:
         return None
 
-    stating = [
-        link["from"]
-        for link in case.links_touching([entity_id], types=[links.ABOUT])
+    said: dict[str, str] = {
+        link["from"]: link["type"]
+        for link in case.links_touching([entity_id], types=[links.ABOUT, links.JOINS])
         if link["to"] == entity_id and link["from"] != entity_id
+    }
+    # Which of its two ends a tie counts is the statement's to say, so the rows are read
+    # before they are cut.
+    stating = [
+        claim for claim in case.entities_by_ids(list(said))
+        if claim.get("type") == "claim" and _counts(claim, said[claim["id"]])
     ]
     if not stating:
         return None
 
-    kept = list(dict.fromkeys(stating))[:bounded]
+    kept = stating[:bounded]
     row = _empty_row(entity_id)
-    for claim in case.entities_by_ids(kept):
-        if claim.get("type") == "claim":
-            _fold_in(row, claim)
+    for claim in kept:
+        _fold_in(row, claim)
     built = _ordered({entity_id: row}, {entity_id: subject})[0]
     return {**built, "read": len(kept), "matched": len(stating)}
+
+
+def _counts(claim: dict[str, Any], connector: str) -> bool:
+    """Whether this end of a statement is the one its number is about.
+
+    The subject, except where the statement counts what it ties the subject to.
+    """
+    other = (claim.get("attrs") or {}).get(statement_engine.STATES) in statement_engine.COUNTS_ITS_OTHER_END
+    return connector == (links.JOINS if other else links.ABOUT)
 
 
 def _fold_in(row: dict[str, Any], claim: dict[str, Any]) -> None:

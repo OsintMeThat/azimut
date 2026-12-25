@@ -103,9 +103,14 @@ the shape of whichever one it was built in. A neighbourhood carries none: distan
 from the root owns the horizontal axis there, and a pinned coordinate would
 contradict it.
 
-**On time.** No verb carries a date (ONTOLOGY §3) and dated statements are v4, so
-nothing here reads event time — that would be inventing a fact the case does not
-hold. What *is* real today is when work entered the case, and ``order="recent"``
+**A dated tie is an edge too.** *3rd Battalion is part of 41st Brigade, from 14 March*
+is a Claim, since no verb carries a date (ONTOLOGY §3), and drawn as a node it puts a
+sentence where the picture should show two units joined. ``_tie`` draws it as the
+relation it states, between its two ends, whichever reading draws that relation; the
+edge names the Claims behind it and gives them back.
+
+**On time.** Nothing here reads event time: an edge a dated Claim draws says there is a
+tie, and its panel says when. What *is* real today is when work entered the case, and ``order="recent"``
 ranks on it. The seam is deliberate: a third ordering over stated time slots in
 beside these two without reshaping a response or a caller, because ordering is
 already the axis this module varies.
@@ -116,11 +121,12 @@ from __future__ import annotations
 import re
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from ..repository import CaseRepository
 from ..workspace import CaseError
 from . import cities, entities, links
+from . import statements as statement_engine
 
 #: **How many nodes a case opens on, not how many it may hold.** A ceiling that
 #: refuses is the app overruling the analyst about their own picture, and the drawing
@@ -188,6 +194,16 @@ PROVENANCE_VERBS: tuple[str, ...] = tuple(links.CHAIN_TYPES) + (links.POSTED,)
 #: reload; prefixed because it is not a row anybody may write to, and the surfaces that
 #: confirm, rate or remove an edge have to be able to tell.
 FOLDED_PREFIX = "folded:"
+
+
+#: The same for the edge a dated tie draws.
+TIED_PREFIX = "tied:"
+
+#: How many of the Claims behind one edge are named on it. The count is exact past it.
+MAX_SAID = 12
+
+#: A Claim's confidence as the ordinal an edge carries (`links.CONFIDENCE_LEVELS`).
+_AS_ORDINAL = {"certain": 3, "probable": 2, "possible": 1, "refuted": links.REFUTED}
 
 
 @dataclass(frozen=True)
@@ -382,7 +398,7 @@ def view(
     degrees = dict(ranked["degrees"])
     held, by_name = _hold(case, nodes, keep, verbs, hidden, degrees)
     nodes = nodes + held
-    grown, opened = _grow(case, nodes, expand, verbs, hidden, degrees)
+    grown, opened = _grow(case, entry, nodes, expand, degrees)
     nodes = nodes + grown
     ids = [node["id"] for node in nodes]
     edges = case.links_among(ids, types=verbs) if ids else []
@@ -394,6 +410,9 @@ def view(
     # no edge at all, which is what ``isolated`` counts — and a named one was asked for.
     hops = {node["id"] for node in grown if node["id"] not in named}
     taken = {entity_id for entity_id in (omit or []) if entity_id}
+    # Before the removal, which keeps an arrival only while an edge still reaches it: a
+    # reading that draws no Claim connector has this one alone.
+    nodes, edges = _tie(case, entry, nodes, edges, degrees, named, taken)
     nodes, edges, severed = _take_out(nodes, edges, omit, degrees, hops)
     nodes, edges, rests = _fold(case, entry, nodes, edges, degrees, named, taken, severed)
     # Read before the relay pass rather than after it, because the passes spend them:
@@ -481,6 +500,7 @@ def snapshot_view(
     for link in raw_links:
         degrees[link["from"]] += 1
         degrees[link["to"]] += 1
+    raw_nodes, raw_links = _tie(_Captured(snapshot), entry, raw_nodes, raw_links, degrees, set(), set())
     nodes = [_node(entity, degrees[entity["id"]], query=query) for entity in raw_nodes]
     return {
         "lens": entry.id,
@@ -659,12 +679,196 @@ def _stranded(
     )
 
 
+@dataclass(frozen=True)
+class _Tie:
+    """One Claim that ties two things: its edge's ends and verb, and its other edges.
+
+    ``kind`` tells apart what one verb says twice: somebody lives and works at one place.
+    """
+
+    claim: dict[str, Any]
+    start: str
+    end: str
+    verb: str
+    kind: str
+    rest: tuple[dict[str, Any], ...]
+
+
+class _TieReader(Protocol):
+    """What reading the dated ties asks of a case, live or captured."""
+
+    def tying_claims(self, ids: list[str]) -> list[dict[str, Any]]: ...
+
+    def links_touching(self, ids: list[str]) -> list[dict[str, Any]]: ...
+
+
+class _Captured:
+    """A snapshot's own rows, answering for its dated ties as the live case would."""
+
+    def __init__(self, snapshot: dict[str, Any]) -> None:
+        self._links: list[dict[str, Any]] = list(snapshot.get("links") or [])
+        self._claims = [
+            entity for entity in snapshot.get("entities") or []
+            if statement_engine.stated_by(entity) is not None
+        ]
+
+    def tying_claims(self, ids: list[str]) -> list[dict[str, Any]]:
+        return self._claims
+
+    def links_touching(self, ids: list[str]) -> list[dict[str, Any]]:
+        wanted = set(ids)
+        return [link for link in self._links if link["from"] in wanted or link["to"] in wanted]
+
+
+def _ties(case: _TieReader, entry: Lens, ids: list[str]) -> list[_Tie]:
+    """The dated ties of these entities that this reading draws.
+
+    A reading draws one with the relation it states: a unit's brigade with the subjects,
+    its base on the ground. The two readings that draw the Claim's own connectors draw
+    every tie. One with no other end is a sentence about one thing, and stays a node.
+    """
+    drawn = {
+        spec.states: spec
+        for spec in statement_engine.STATEMENT_TYPES
+        # A tie no relation says undated reads with the subject web, or on the ground when
+        # its other end is a place.
+        if links.ABOUT in entry.types
+        or (spec.link or (links.BASED_AT if spec.target == links.AT else links.ASSOCIATED_WITH)) in entry.types
+    }
+    if not drawn or not ids:
+        return []
+    claims = {claim["id"]: claim for claim in case.tying_claims(ids)}
+    held: dict[str, list[dict[str, Any]]] = {}
+    for link in case.links_touching(list(claims)) if claims else []:
+        for end in (link["from"], link["to"]):
+            if end in claims:
+                held.setdefault(end, []).append(link)
+    out: list[_Tie] = []
+    for claim_id, claim in claims.items():
+        spec = drawn.get(str(claim["attrs"].get(statement_engine.STATES)))
+        if spec is None:
+            continue
+        own = [link for link in held.get(claim_id, []) if link["from"] == claim_id]
+        about = next((link for link in own if link["type"] == links.ABOUT), None)
+        other = next((link for link in own if link["type"] == spec.target), None)
+        if about is None or other is None:
+            continue
+        ends = (about["to"], other["to"]) if spec.subject != "to" else (other["to"], about["to"])
+        out.append(_Tie(
+            claim, ends[0], ends[1], spec.link or spec.states,
+            str(claim["attrs"].get(statement_engine.VALUE) or "") if spec.kinds else "",
+            tuple(link for link in held[claim_id] if link["id"] not in (about["id"], other["id"])),
+        ))
+    return out
+
+
+def _tie(
+    case: _TieReader,
+    entry: Lens,
+    nodes: list[dict[str, Any]],
+    edges: list[dict[str, Any]],
+    degrees: dict[str, int],
+    named: set[str],
+    out: set[str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Claims that state a tie, as the edge they say instead of a node between its ends.
+
+    Both ends have to be drawn. The rest is the rule every collapse here keeps: **all of
+    it, or none**. What a Claim rests on goes with it, counted on the edge, but one that
+    contradicts another, that another rests on, or that also says *where*, holds something
+    an edge between two units cannot, and stays the node it was. So does one named by
+    hand, which is the way back, and one taken out by hand draws nothing.
+
+    Several Claims saying the same tie are one edge that says how many. One ruled out and
+    one only proposed are never folded in with the others: a picture must not read as
+    stated what the case rejected, or what nobody has kept.
+    """
+    drawn = {node["id"]: node for node in nodes}
+    verbs = set(entry.types)
+    folded: dict[str, dict[str, Any]] = {}
+    for tie in _ties(case, entry, list(drawn)):
+        claim_id = tie.claim["id"]
+        if claim_id in named or claim_id in out or tie.start not in drawn or tie.end not in drawn:
+            continue
+        sources = [
+            link["to"] for link in tie.rest if link["type"] == links.CITES and link["from"] == claim_id
+        ]
+        if claim_id in drawn and any(
+            link["type"] in verbs
+            and (far := link["to"] if link["from"] == claim_id else link["from"]) in drawn
+            and not (far in sources and entities.family_of(drawn[far]["type"]) != entities.CLAIM)
+            for link in tie.rest
+        ):
+            continue
+        attrs, status = tie.claim["attrs"], tie.claim["provenance"]["status"]
+        sure = _AS_ORDINAL.get(str(attrs.get("confidence")))
+        mark = f":{tie.kind}" if tie.kind else ""
+        mark += ":ruled-out" if sure == links.REFUTED else ""
+        mark += ":proposed" if status == "suggested" else ""
+        row = folded.setdefault(f"{TIED_PREFIX}{tie.verb}:{tie.start}:{tie.end}{mark}", {
+            "tie": tie, "status": status, "claims": [], "sources": set(), "sure": [], "at": "",
+        })
+        row["claims"].append(tie.claim)
+        row["sources"].update(sources)
+        row["sure"].append(sure)
+        row["at"] = max(row["at"], tie.claim["provenance"].get("at", ""))
+    if not folded:
+        return nodes, edges
+
+    tied = {claim["id"] for row in folded.values() for claim in row["claims"]}
+    standing = [link for link in edges if link["from"] not in tied and link["to"] not in tied]
+    still = {end for link in standing for end in (link["from"], link["to"])}
+    # A source these Claims alone rest on is what the edge counts, and would be left a
+    # dot joined to nothing.
+    spent = {
+        source for row in folded.values() for source in row["sources"]
+        if source not in still and source not in named
+    }
+    if links.ABOUT in verbs:
+        for row in folded.values():
+            for _ in row["claims"]:
+                for end in (row["tie"].start, row["tie"].end):
+                    if end in degrees:
+                        degrees[end] = max(degrees[end] - 1, 0)
+    lines = []
+    for key, row in sorted(folded.items()):
+        tie = row["tie"]
+        for end in (tie.start, tie.end):
+            if end in degrees:
+                degrees[end] += 1
+        claims = sorted(row["claims"], key=lambda one: (str(one["attrs"].get("when") or ""), one["id"]))
+        rated = [sure for sure in row["sure"] if sure is not None]
+        words = {str(claim["attrs"].get(statement_engine.VALUE) or "") for claim in claims} - {""}
+        lines.append({
+            "id": key,
+            "from": tie.start,
+            "to": tie.end,
+            "type": tie.verb,
+            **({"confidence": max(rated)} if rated else {}),
+            # What they say the tie is, when they say one thing (`links.set_qualifier`).
+            **({"nature": words.pop()} if len(words) == 1 else {}),
+            "statements": {
+                "count": len(claims),
+                "sources": len(row["sources"]),
+                "open": [claim["id"] for claim in claims],
+                "said": [
+                    {"id": claim["id"], "label": claim["label"], "when": claim["attrs"].get("when")}
+                    for claim in claims[:MAX_SAID]
+                ],
+            },
+            "provenance": {"by": "graph", "at": row["at"], "status": row["status"]},
+        })
+    gone = tied | spent
+    return [node for node in nodes if node["id"] not in gone], [
+        link for link in standing if link["from"] not in gone and link["to"] not in gone
+    ] + lines
+
+
 def _grow(
     case: CaseRepository,
+    entry: Lens,
     ranked: list[dict[str, Any]],
     expand: list[str] | None,
-    verbs: list[str],
-    hidden: list[str],
     degrees: dict[str, int],
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """One hop around each opened node, as the entities the ranked set is missing.
@@ -682,7 +886,11 @@ def _grow(
     **``opened`` is what this reading drew, not what was asked for.** A type the lens
     does not draw is refused here as it is everywhere else: the reading decides what is
     on screen, and a named node is not an exception to it.
+
+    A dated tie of an opened node brings its other end with it: the Claim between them is
+    drawn as one edge (``_tie``), and stopping on it would open a unit onto a sentence.
     """
+    verbs, hidden = list(entry.types), list(entry.hides)
     wanted = [entity_id for entity_id in dict.fromkeys(expand or []) if entity_id]
     if not wanted:
         return [], []
@@ -709,6 +917,8 @@ def _grow(
         for end in (link["from"], link["to"]):
             if end not in present:
                 reached.add(end)
+    for tie in _ties(case, entry, opened):
+        reached.update(end for end in (tie.claim["id"], tie.start, tie.end) if end not in present)
     for entity_id in opened:
         # An opened node the ranking or the filters left out is itself an arrival, and
         # bringing it back is the expansion doing its job.

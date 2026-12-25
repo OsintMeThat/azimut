@@ -25,9 +25,11 @@ import io
 import json
 import sqlite3
 
+import pytest
 from bigcase import build_big_case
 from PIL import Image
 
+from azimut.engine import analysis_views
 from azimut.engine import entities as entity_engine
 from azimut.engine import graph as graph_engine
 from azimut.engine import links as link_engine
@@ -170,7 +172,7 @@ def test_a_reading_of_the_case_leaves_out_what_the_analyst_wrote():
     readings with no edit here."""
     filing = entity_engine.types_with_role(entity_engine.ANNEX, entity_engine.DELIVERABLE)
     assert filing == {"note", "library", "sheet", "inspect-session", "collage", "compare-session", "horizon-view", "horizon-find",
-                      "landmark-search", "post", "map-plate",
+                      "landmark-search", "post", "map-plate", "wall",
                       "analysis-zones", "analysis-area", "analysis-follow-up", "analysis-run", "map-layer"}
 
     for lens_id in ("all", "subjects", "ground", "claims"):
@@ -617,6 +619,150 @@ def test_a_statement_with_nothing_to_rest_on_says_nothing(client):
 
 
 # -- the global view ----------------------------------------------------------
+
+
+# -- a dated tie, drawn as the relation it states -------------------------------
+#
+# "3rd Battalion is part of 41st Brigade, from 14 March" is a Claim, since no verb carries
+# a date. Drawn as a node it puts a sentence between two units; the picture is the units
+# joined, and the edge gives the sentence back.
+
+
+def _tie(client, cid, states, about, other=None, **body):
+    res = client.post(f"/api/cases/{cid}/timeline/claims", json={
+        "statement": body.pop("statement", "It says so"), "states": states, "about": [about],
+        **({"joins": [other]} if other else {}), **body,
+    })
+    assert res.status_code == 200, res.text
+    return res.json()["entity"]["id"]
+
+
+def _tied(payload):
+    return [link for link in payload["links"] if link.get("statements")]
+
+
+@pytest.fixture
+def orbat(client):
+    cid = _case(client, "Orsenian Army")
+    return cid, {
+        name: _entity(client, cid, type_, label)
+        for name, type_, label in (
+            ("bn3", "organization", "3rd Battalion"), ("b41", "organization", "41st Brigade"),
+            ("b12", "organization", "12th Brigade"), ("oren", "person", "Oren Falk"),
+            ("ifv", "equipment-type", "BMP-2"), ("sarne", "place", "Sarne"),
+        )
+    }
+
+
+def test_a_dated_tie_is_the_edge_it_states(client, orbat):
+    cid, ids = orbat
+    film = _media(client, cid, "column")
+    one = _tie(client, cid, "part-of", ids["bn3"], ids["b41"], when="2026-03-14",
+               confidence="probable", cites=[film], statement="Seen under the 41st")
+    two = _tie(client, cid, "part-of", ids["bn3"], ids["b41"], when="2026-05-01")
+    _tie(client, cid, "led-by", ids["b41"], ids["oren"])
+    _tie(client, cid, "equipped-with", ids["bn3"], ids["ifv"], count=2)
+
+    body = _graph(client, cid)
+    edges = {(link["type"], link["from"], link["to"]): link for link in _tied(body)}
+    # each one the way the relation runs: somebody leads a unit
+    assert set(edges) == {
+        ("part-of", ids["bn3"], ids["b41"]), ("leads", ids["oren"], ids["b41"]),
+        ("equipped-with", ids["bn3"], ids["ifv"]),
+    }
+    edge = edges["part-of", ids["bn3"], ids["b41"]]
+    assert edge["statements"] == {
+        "count": 2, "sources": 1, "open": [one, two],
+        "said": [
+            {"id": one, "label": "Seen under the 41st", "when": "2026-03-14"},
+            {"id": two, "label": "It says so", "when": "2026-05-01"},
+        ],
+    }
+    assert edge["confidence"] == 2
+    assert client.delete(f"/api/cases/{cid}/links/{edge['id']}").status_code == 404
+    # neither the Claims nor the source they alone rest on is a node
+    assert _ids(body) == set(ids.values())
+    assert _node(body, ids["bn3"])["degree"] == 2
+
+    # frozen, the picture keeps what the live one says
+    snapshot = analysis_views._capture(Case.open(cid), {"capture_ids": [*_ids(body), one, two]})
+    frozen = graph_engine.snapshot_view(snapshot)
+    assert next(link for link in _tied(frozen) if link["type"] == "part-of")["statements"]["open"] == [one, two]
+
+    # named, a Claim is the node it always was, its source with it
+    back = _graph(client, cid, keep=one)
+    assert {one, film} <= _ids(back)
+    assert next(link for link in _tied(back) if link["type"] == "part-of")["statements"]["open"] == [two]
+
+
+def test_a_reading_draws_a_dated_tie_with_the_relation_it_states(client, orbat):
+    cid, ids = orbat
+    _tie(client, cid, "part-of", ids["bn3"], ids["b41"])
+    _tie(client, cid, "based-at", ids["b41"], at=[ids["sarne"]])
+    _tie(client, cid, "seen-at", ids["oren"], at=[ids["sarne"]], when="2026-03-14T09:10:00")
+
+    def drawn(lens):
+        return {link["type"] for link in _tied(_graph(client, cid, lens=lens))}
+
+    assert drawn("all") == drawn("claims") == {"part-of", "based-at", "seen-at"}
+    assert drawn("subjects") == {"part-of"}
+    assert drawn("ground") == {"based-at", "seen-at"}
+    assert drawn("work") == set()
+
+
+def test_what_a_tie_is_in_words_rides_on_its_edge(client, orbat):
+    cid, ids = orbat
+    _tie(client, cid, "member-of", ids["oren"], ids["b41"], value="medic")
+    _tie(client, cid, "member-of", ids["oren"], ids["b41"])
+    for kind in ("home", "work"):
+        _tie(client, cid, "based-at", ids["oren"], at=[ids["sarne"]], value=kind)
+    _tie(client, cid, "uses", ids["b41"], _entity(client, cid, "vehicle", "White van"), value="daily")
+    _tie(client, cid, "uses", ids["b41"], _entity(client, cid, "vehicle", "Grey van"))
+
+    words = sorted((link["type"], link.get("nature"), link["statements"]["count"]) for link in _tied(_graph(client, cid)) if link.get("nature"))
+    # one home and one workplace at one address are two lines, not one that says neither
+    assert words == [("based-at", "home", 1), ("based-at", "work", 1), ("member-of", "medic", 2), ("uses", "daily", 1)]
+
+
+def test_what_an_edge_cannot_say_keeps_a_dated_tie_a_node(client, orbat):
+    cid, ids = orbat
+    nobody = _tie(client, cid, "led-by", ids["b41"])
+    lost = _tie(client, cid, "equipped-with", ids["bn3"], ids["ifv"], condition="destroyed", at=[ids["sarne"]])
+    one = _tie(client, cid, "part-of", ids["bn3"], ids["b41"])
+    two = _tie(client, cid, "part-of", ids["bn3"], ids["b12"])
+    against = client.post(f"/api/cases/{cid}/links", json={"from_id": two, "to_id": one, "type": "contradicts"})
+    assert against.status_code == 200, against.text
+
+    body = _graph(client, cid)
+    assert {nobody, lost, one, two} <= _ids(body)
+    assert _tied(body) == []
+
+
+def test_a_tie_ruled_out_or_proposed_is_never_folded_into_a_stated_one(client, orbat):
+    cid, ids = orbat
+    _tie(client, cid, "part-of", ids["bn3"], ids["b41"], confidence="certain")
+    _tie(client, cid, "part-of", ids["bn3"], ids["b41"], confidence="refuted")
+    _tie(client, cid, "part-of", ids["bn3"], ids["b41"], status="suggested")
+
+    lines = sorted(
+        (line["provenance"]["status"], line.get("confidence"), line["statements"]["count"])
+        for line in _tied(_graph(client, cid))
+    )
+    assert lines == [("confirmed", -1, 1), ("confirmed", 3, 1), ("suggested", None, 1)]
+
+
+def test_opening_a_unit_reaches_through_its_dated_ties(client, orbat):
+    cid, ids = orbat
+    _tie(client, cid, "part-of", ids["bn3"], ids["b41"])
+    for lens in ("all", "subjects"):
+        body = _graph(client, cid, lens=lens, type="account", expand=ids["bn3"])
+        assert _ids(body) == {ids["bn3"], ids["b41"]}, lens
+        assert [link["type"] for link in _tied(body)] == ["part-of"]
+        # an arrival the tie alone holds stays when something else is taken out
+        kept = _graph(client, cid, lens=lens, type="account", expand=ids["bn3"], omit=ids["b12"])
+        assert ids["b41"] in _ids(kept), lens
+        gone = _graph(client, cid, lens=lens, type="account", expand=ids["bn3"], omit=ids["b41"])
+        assert _ids(gone) == {ids["bn3"]}
 
 
 def test_the_graph_opens_on_the_whole_case(client):
