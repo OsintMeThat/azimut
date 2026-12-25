@@ -75,9 +75,21 @@ class Kept(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
 
-class Card(Kept):
-    x: At
-    y: At
+class Placed(Kept):
+    """What lies on the People wall. One filed with no place, by a program, is laid out by its
+    ties when the wall is next opened."""
+
+    x: At | None = None
+    y: At | None = None
+
+    @model_validator(mode="after")
+    def _both(self) -> Placed:
+        if (self.x is None) != (self.y is None):
+            raise ValueError("a place on a wall is an x and a y")
+        return self
+
+
+class Card(Placed):
     #: Placed by the app rather than by hand, so tidying the wall may move it.
     auto: bool = False
 
@@ -90,14 +102,12 @@ class Group(Kept):
     tint: Tint | None = None
 
 
-class Free(Kept):
+class Free(Placed):
     """A card that is only the wall's: a note, a theory. Never a fact of the case."""
 
     id: Ident
     kind: Literal["note", "theory"] = "note"
     text: str = Field(default="", max_length=MAX_WORDS)
-    x: At
-    y: At
     w: Size | None = None
     #: Where a theory stands with the analyst; a note has none.
     state: Literal["open", "leading", "dropped"] | None = None
@@ -364,6 +374,7 @@ def rows(case: Case) -> list[dict[str, Any]]:
         "units": trees[name]["units"],
         "family": trees[name]["family"],
         "updated_at": saved.get("updated_at"),
+        "revision": int(saved.get("revision") or 0),
         "thumb": thumb_of(case, name),
     } for name, saved in kept]
     out.sort(key=lambda row: (str(row["updated_at"] or ""), str(row["name"])), reverse=True)

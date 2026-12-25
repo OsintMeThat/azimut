@@ -1,11 +1,11 @@
 /**
  * A wall started from what the case already holds: its people and units, and what they use,
- * own and stand on, laid out by their ties.
+ * own and stand on, laid out by their ties. So is what a program puts on a wall with no place.
  */
 import { api } from '../api.js';
 import { buildCatalogQuery } from '../catalog.js';
 import { readFacts, today } from './day.js';
-import { cardsOf } from './peopleCards.js';
+import { cardsOf, isPlaced } from './peopleCards.js';
 import { tidy } from './peopleLayout.js';
 import { tiesAt } from './peopleTies.js';
 import { emptySpec } from './spec.js';
@@ -17,13 +17,24 @@ const THEIRS = ['account', 'phone', 'email', 'vehicle', 'vessel', 'aircraft', 'p
 /** More than this is a crowd nobody reads: the newest are taken, and Find brings the others. */
 export const MOST = 150;
 
+/**
+ * Where the cards and the notes of a wall that have no place go, by their ties and around those
+ * that have theirs: `Map(id → { x, y })`.
+ */
+export function seats(spec, scene, day = today()) {
+  const { cards, free } = spec.people;
+  const waiting = new Set([...Object.keys(cards).filter((id) => scene.entities[id] && !isPlaced(cards[id])), ...free.filter((card) => !isPlaced(card)).map((card) => card.id)]);
+  if (!waiting.size) return new Map();
+  const at = (card) => (isPlaced(card) ? card : { ...card, x: 0, y: 0 });
+  const whole = { ...spec, people: { ...spec.people, cards: Object.fromEntries(Object.entries(cards).map(([id, card]) => [id, at(card)])), free: free.map(at) } };
+  return tidy(cardsOf(whole, scene.entities), tiesAt({ facts: readFacts(scene), spec: whole, day }), waiting);
+}
+
 /** Cards laid out by their ties, as a layout keeps them: `{ [id]: { x, y, auto } }`. */
 export function laidOut(ids, scene, day = today()) {
   const spec = emptySpec();
-  for (const id of ids) if (scene.entities[id]) spec.people.cards[id] = { x: 0, y: 0, auto: true };
-  const cards = cardsOf(spec, scene.entities);
-  const ties = tiesAt({ facts: readFacts(scene), spec, day });
-  for (const [id, at] of tidy(cards, ties, new Set(cards.map((card) => card.id)))) spec.people.cards[id] = { ...at, auto: true };
+  for (const id of ids) if (scene.entities[id]) spec.people.cards[id] = { auto: true };
+  for (const [id, at] of seats(spec, scene, day)) spec.people.cards[id] = { ...at, auto: true };
   return spec;
 }
 

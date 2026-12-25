@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { caseHolds, fromTheCase, laidOut } from './peopleStart.js';
+import { cardsOf } from './peopleCards.js';
+import { caseHolds, fromTheCase, laidOut, seats } from './peopleStart.js';
+import { emptySpec } from './spec.js';
+import { tiesAt } from './peopleTies.js';
+import { readFacts, today } from './day.js';
 import { touch } from './camera.svelte.js';
 
 const person = (id, label) => ({ id, type: 'person', label, attrs: {}, status: 'confirmed' });
@@ -42,5 +46,30 @@ describe('a wall started from the case', () => {
     const boxes = cards.map((card) => ({ ...card, w: 100, h: 38 }));
     for (const [i, a] of boxes.entries()) for (const b of boxes.slice(i + 1)) expect(touch(a, b)).toBe(false);
     expect(laidOut([...ids].reverse(), SCENE).people.cards).toEqual(laidOut(ids, SCENE).people.cards);
+  });
+});
+
+describe('what a program put on a wall with no place', () => {
+  const wall = () => {
+    const spec = emptySpec();
+    Object.assign(spec.people.cards, { per_radko: { x: 400, y: 80 }, org_41: { x: null, y: null, auto: true }, gone: { x: null, y: null } });
+    spec.people.free.push({ id: 'n1', kind: 'theory', text: 'He was not alone', x: null, y: null });
+    spec.people.lines.push({ id: 'l1', from: 'n1', to: 'per_radko', text: 'same car', side: 1 });
+    return spec;
+  };
+
+  it('is neither drawn nor tied until it has one', () => {
+    const spec = wall();
+    expect(cardsOf(spec, SCENE.entities).map((card) => card.id)).toEqual(['per_radko']);
+    expect(tiesAt({ facts: readFacts(SCENE), spec, day: today() })).toEqual([]);
+  });
+
+  it('goes beside what it is tied to, and moves nothing that has its place', () => {
+    const spec = wall();
+    const spots = seats(spec, SCENE);
+    // a card of the case that is not there waits for the Trash to give it back
+    expect([...spots.keys()].sort()).toEqual(['n1', 'org_41']);
+    for (const at of spots.values()) expect(Math.hypot(at.x - 400, at.y - 80)).toBeLessThan(900);
+    expect(seats(laidOut(['per_ilen', 'veh_1'], SCENE), SCENE).size).toBe(0);
   });
 });

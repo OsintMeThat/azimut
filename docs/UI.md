@@ -1172,10 +1172,11 @@ wall's own (`lib/wall/spec.js`).
   when nothing moved it says why and offers *Lay them all out*.
 - **A place says what it is**: its kind, else whose home or base, else its address, then its
   coordinates.
-- **A wall saves itself.** Changed in another tab, the two are joined and kept; deleted elsewhere,
-  it says so and can be kept as a new one. Undo covers the facts and the layout alike. What is
-  done by hand while a list is being filed has its own Undo, and Undo waits for what is still
-  being filed.
+- **A wall saves itself.** Changed in another tab or by a program, the two are joined and kept;
+  deleted elsewhere, it says so and can be kept as a new one. What a program put on it with no
+  place is laid out by its ties, around the rest, as the wall is opened. Undo covers the facts
+  and the layout alike. What is done by hand while a list is being filed has its own Undo, and
+  Undo waits for what is still being filed.
 - **A wall is left whole.** What was changed is saved first; a wall that cannot be saved stays
   open with *Retry*, and the page or the case asks before it goes. An act of several steps stops
   at the next thing it had to file, says what it had filed, and its Undo takes that back; one

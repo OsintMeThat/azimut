@@ -35,6 +35,7 @@
  *                                     `read`, the way the Notebook is set
  *   { view: 'library', library }      the Notebook read on a library's cover, by its id as
  *                                     `/api/cases/{case}/libraries` lists it, or `folders`
+ *   { view: 'wall', name }            a wall of the case opened in Wall
  */
 import { api } from '../api.js';
 import { VIEWABLE_KINDS } from '../fileViewer.js';
@@ -49,7 +50,7 @@ import { holdSeek } from '../../tools/inspect/handoff.js';
 import { setReading } from '../notes/libraries.svelte.js';
 import { noteEndpoint } from '../notes/noteDoc.svelte.js';
 
-export const SHOW_VIEWS = Object.freeze(['media', 'inspect', 'satellite', 'landmarks', 'sun', 'proof', 'geolocate', 'note', 'library']);
+export const SHOW_VIEWS = Object.freeze(['media', 'inspect', 'satellite', 'landmarks', 'sun', 'proof', 'geolocate', 'note', 'library', 'wall']);
 
 const finite = (value) => typeof value === 'number' && Number.isFinite(value);
 const onEarth = (lat, lon) => finite(lat) && finite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
@@ -270,6 +271,20 @@ async function showLibrary(target) {
   };
 }
 
+async function showWall(target) {
+  const caseId = openCase();
+  if (!caseId) return no('no case is open');
+  const name = text(target.name);
+  if (!name) return no('a wall is named as /api/cases/{case}/walls lists it');
+  const kept = await found(`${base(caseId)}/walls/${encodeURIComponent(name)}`);
+  if (!kept) return no(`no wall named ${name} in this case`);
+  if (caseState.current?.id !== caseId) return no('another case was opened meanwhile');
+  return () => {
+    uiState.openWall = kept.name ?? name;
+    uiState.tool = 'wall';
+  };
+}
+
 const SHOWERS = {
   media: (target) => showMedia(target, 'media'),
   inspect: (target) => showMedia(target, 'inspect'),
@@ -280,6 +295,7 @@ const SHOWERS = {
   geolocate: showGeolocate,
   note: showNote,
   library: showLibrary,
+  wall: showWall,
 };
 
 /**

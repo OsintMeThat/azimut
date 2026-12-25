@@ -73,6 +73,18 @@ def test_a_wall_keeps_its_layout_and_files_an_entity(client, owner):
     assert [(row["name"], row["view"], row["cards"], row["units"], row["thumb"]) for row in listed] == [("Front north", "people", 1, 0, None)]
 
 
+def test_a_program_files_a_wall_with_no_place_for_its_cards(client, owner):
+    radko = entity(client, owner, "person", "Radko Vescar")
+    spec = {"view": "people", "people": {"cards": {radko: {}}, "free": [{"id": "f_1", "kind": "theory", "text": "He was not alone"}]}}
+    assert save(client, owner, spec=spec).status_code == 200
+    kept = load(client, owner, "Front north").json()["spec"]["people"]
+    assert kept["cards"] == {radko: {"x": None, "y": None, "auto": False}}
+    assert (kept["free"][0]["x"], kept["free"][0]["y"]) == (None, None)
+    assert [(row["cards"], row["revision"]) for row in client.get(f"/api/cases/{owner}/walls").json()] == [(1, 1)]
+    # half a place is a mistake, not a card to lay out
+    assert save(client, owner, spec={"people": {"cards": {radko: {"x": 4}}}}).status_code == 422
+
+
 def test_a_field_this_version_does_not_know_is_left_out_and_the_rest_is_kept(client, owner):
     saved = save(client, owner, spec={"view": "orbat", "later": 1, "people": {"cards": {"e_1": {"x": 1, "y": 2, "tilt": 3}}}})
     assert saved.status_code == 200, saved.text

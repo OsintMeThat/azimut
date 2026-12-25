@@ -203,7 +203,16 @@ describe('geolocate', () => {
 });
 
 it('names every view it shows', () => {
-  expect(SHOW_VIEWS).toEqual(['media', 'inspect', 'satellite', 'landmarks', 'sun', 'proof', 'geolocate', 'note', 'library']);
+  expect(SHOW_VIEWS).toEqual(['media', 'inspect', 'satellite', 'landmarks', 'sun', 'proof', 'geolocate', 'note', 'library', 'wall']);
+});
+
+it('opens a wall by its name', async () => {
+  serve({ '/api/cases/c1/walls/North%20front': { name: 'North front', spec: {} } });
+  expect(await showTarget({ view: 'wall', name: 'North front' })).toEqual({ shown: true });
+  expect(uiState.openWall).toBe('North front');
+  expect(uiState.tool).toBe('wall');
+  expect(await showTarget({ view: 'wall', name: 'South' })).toEqual({ shown: false, reason: 'no wall named South in this case' });
+  expect(await showTarget({ view: 'wall' })).toEqual({ shown: false, reason: 'a wall is named as /api/cases/{case}/walls lists it' });
 });
 
 describe('the Notebook', () => {

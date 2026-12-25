@@ -9,7 +9,7 @@
  */
 import { dayWords, isCoarse, spanText, spanWords } from './cardFacts.js';
 import { heldAll, heldAt, historyOf, isoOf, kitAt, dayOf, placesAt, sightingsOf, STATES, sureness } from './day.js';
-import { coreOf } from './peopleCards.js';
+import { coreOf, isPlaced } from './peopleCards.js';
 import { lineWords } from './words.js';
 
 /** Ties that say how a file or a statement was made, never who is who. */
@@ -52,8 +52,8 @@ export function seenWords({ day, raw }) {
  */
 export function tiesAt({ facts, spec, day, show = {}, picked = null }) {
   const scene = facts.scene ?? {};
-  const onWall = new Set(Object.keys(spec.people.cards).filter((id) => scene.entities?.[id]));
-  const free = new Set(spec.people.free.map((card) => card.id));
+  const onWall = new Set(Object.keys(spec.people.cards).filter((id) => scene.entities?.[id] && isPlaced(spec.people.cards[id])));
+  const free = new Set(spec.people.free.filter(isPlaced).map((card) => card.id));
   const hidden = new Set(spec.people.hidden);
   const unsure = new Set(show.sure ?? []);
   const out = [];

@@ -6,6 +6,7 @@ import { api } from '../api.js';
 import { dismissToast, toast } from '../state.svelte.js';
 import { LEVELS, whenText } from './cardFacts.js';
 import { dayOf } from './day.js';
+import { isPlaced } from './peopleCards.js';
 import { laidOut } from './peopleStart.js';
 
 /** `needs` says what the wall must hold for the format to say anything. */
@@ -118,21 +119,23 @@ export const listFile = (lines, family = false) => new File([JSON.stringify({ fo
 const AIR = 260;
 const CARD = { w: 190, h: 90 };
 
-const spots = (people) => [...Object.values(people.cards), ...people.free];
+const spots = (people) => [...Object.values(people.cards), ...people.free].filter(isPlaced);
 
 /** Add what a file brought to a layout. What the wall already arranges stays where it is. */
 export function putOn(spec, layout) {
   const { people, orbat, family } = spec;
   const mine = spots(people);
-  const theirs = [...Object.values(layout.cards), ...layout.free];
+  const theirs = spots(layout);
   let dx = 0;
   let dy = 0;
   if (mine.length && theirs.length) {
     dx = Math.max(...mine.map((at) => at.x)) + CARD.w + AIR - Math.min(...theirs.map((at) => at.x));
     dy = Math.min(...mine.map((at) => at.y)) - Math.min(...theirs.map((at) => at.y));
   }
-  for (const [id, at] of Object.entries(layout.cards)) people.cards[id] ??= { ...at, x: at.x + dx, y: at.y + dy };
-  for (const card of layout.free) people.free.push({ ...card, x: card.x + dx, y: card.y + dy });
+  // one with no place yet gets it once it is on this wall
+  const beside = (at) => (isPlaced(at) ? { ...at, x: at.x + dx, y: at.y + dy } : at);
+  for (const [id, at] of Object.entries(layout.cards)) people.cards[id] ??= beside(at);
+  for (const card of layout.free) people.free.push(beside(card));
   people.lines.push(...layout.lines);
   people.groups.push(...layout.groups);
   const add = (list, ids) => { for (const id of ids) if (!list.includes(id)) list.push(id); };

@@ -9,8 +9,12 @@
  *
  * The same wall may be open twice, or be saved by a program. A save it refuses as out of date
  * reads the wall again, does here again what was done here (`specMerge.js`) and saves the two
- * together. A wall deleted meanwhile is `gone`: what it held stays on screen, to be kept as a
+ * together. One changed by a program while nothing waits to be saved here is read again at once
+ * (`catchUp`). A wall deleted meanwhile is `gone`: what it held stays on screen, to be kept as a
  * new one or let go.
+ *
+ * A program puts a card on a wall with no place. It gets one, by its ties, once the case has been
+ * read for it (`seat`), and is saved there.
  *
  * A wall opens on something: never kept in a reading that has nothing while another has cards
  * (`shownIn`), and one left with nothing on it at all goes (`dropBare`).
@@ -26,6 +30,8 @@ import { deletedToast, restoreGroup } from '../trash.js';
 import { dismissToast, reloadCaseSoon, toast } from '../state.svelte.js';
 import { dayOf, heldAt, isoOf, nameAt, readFacts, readKnown, STATES, today } from './day.js';
 import { allSaved, isSaving } from './inTurn.js';
+import { moveTo } from './peopleEdits.js';
+import { seats } from './peopleStart.js';
 import { familyShown, forcesShown } from './seeds.js';
 import { emptySpec, followed, fullSpec, isBare, sceneAsk, VIEWS } from './spec.js';
 import { carry, same } from './specMerge.js';
@@ -186,12 +192,13 @@ export function createWall() {
     if (!still(at)) return;
     if (theirs.revision === revision) throw new Error('This wall could not be saved here.');
     const base = kept ?? theirs.spec;
+    const both = !same(base, plain(wall.spec));
     kept = fullSpec(theirs.spec);
     revision = theirs.revision;
     wall.title = theirs.title;
     const asks = scope(wall.spec);
     wall.spec = carry(fullSpec(plain(kept)), base, plain(wall.spec));
-    toast('This wall was also changed elsewhere. It now holds both.');
+    toast(both ? 'This wall was also changed elsewhere. It now holds both.' : 'This wall was changed elsewhere, and is shown as it is now.');
     if (scope(wall.spec) !== asks) await read().catch(() => {});
   }
 
@@ -346,16 +353,34 @@ export function createWall() {
     const scene = await api.post(`${at.walls}/scene`, sceneAsk(wall.spec));
     if (turn !== reading || !still(at)) return;
     const text = JSON.stringify(scene);
-    if (text === sceneText) return;
-    sceneText = text;
-    // two of its cards were made one since: the layout follows, and is saved with its next change
-    if (Object.keys(scene.moved ?? {}).length) wall.spec = followed(plain(wall.spec), scene.moved);
-    wall.scene = new Read({ ...EMPTY, ...scene });
+    if (text !== sceneText) {
+      sceneText = text;
+      // two of its cards were made one since: the layout follows, and is saved with its next change
+      if (Object.keys(scene.moved ?? {}).length) wall.spec = followed(plain(wall.spec), scene.moved);
+      wall.scene = new Read({ ...EMPTY, ...scene });
+    }
+    seat();
+  }
+  /** Give a place to what was put on the wall with none, and leave the rest where it is. */
+  function seat() {
+    const spots = seats(wall.spec, wall.scene, day);
+    if (!spots.size) return;
+    moveTo(wall.spec, spots, { auto: true });
+    autosave.schedule();
   }
   /** `read`, waited with while something is held in hand. */
   async function reload() {
     if (holds) late = true;
     else await read();
+  }
+  /**
+   * The case changed: the facts again, and the layout when a program or another tab saved it since.
+   * What waits to be saved here meets theirs as it is saved (`join`).
+   */
+  async function catchUp() {
+    const row = wall.list.find((one) => one.name === wall.name);
+    if (row?.revision > revision && wall.status === 'ready' && !autosave.pending && !holds) await join(here());
+    await reload();
   }
   /** Keep the facts as they are while a card is dragged; answers how to let go. */
   function hold() {
@@ -1080,7 +1105,7 @@ export function createWall() {
     peekDay(value) { wall.peek = value; },
     /** True the first time a reading is looked at since the wall was opened. */
     firstLook,
-    enter, refresh, open, create, rename, copy, rescue, remove, leave, finish, closing, reload, hold, mark, keepThumb,
+    enter, refresh, open, create, rename, copy, rescue, remove, leave, finish, closing, reload, catchUp, hold, mark, keepThumb,
     retrySave: () => autosave.flush(),
     edit, look, undo, redo, undoLast, act, together,
     addEntity, patchEntity, tie, patchTie, turnTie, untie, say, patchClaim, drop, joined,

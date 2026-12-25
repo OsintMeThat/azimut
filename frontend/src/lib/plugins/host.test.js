@@ -477,7 +477,7 @@ describe('show', () => {
     const host = await mountedHost();
     mocks.api.get.mockRejectedValue(Object.assign(new Error('proof not found'), { status: 404 }));
     expect(await host.show({ view: 'timeline' })).toEqual({
-      shown: false, reason: 'no view timeline; there are media, inspect, satellite, landmarks, sun, proof, geolocate, note, library',
+      shown: false, reason: 'no view timeline; there are media, inspect, satellite, landmarks, sun, proof, geolocate, note, library, wall',
     });
     expect(await host.show({ view: 'proof', name: 'gone' })).toEqual({ shown: false, reason: 'no proof named gone in this case' });
     expect(await host.show(null)).toMatchObject({ shown: false });

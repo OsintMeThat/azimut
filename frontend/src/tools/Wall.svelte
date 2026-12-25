@@ -89,7 +89,7 @@
       const asked = Boolean(uiState.openWall);
       try {
         await wall.enter(id);
-        if (wall.state.name) await wall.reload();
+        if (wall.state.name) await wall.catchUp();
         else if (id && !asked) await comeBack(id);
       } catch (error) {
         say(error);

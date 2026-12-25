@@ -237,6 +237,38 @@ describe('a wall that is not only here', () => {
     expect(toast.mock.calls[0][0]).toMatch(/both/);
   });
 
+  it('lays out what a program put on it with no place, once, and saves that', async () => {
+    const spec = emptySpec('people');
+    Object.assign(spec.people.cards, { bn3: {}, b41: {} });
+    answers['get /api/cases/c1/walls/North'] = { name: 'North', title: 'North', revision: 1, spec };
+    const wall = await opened();
+    const { bn3, b41 } = wall.state.spec.people.cards;
+    for (const at of [bn3, b41]) expect(at).toEqual({ x: expect.any(Number), y: expect.any(Number), auto: true });
+    expect(wall.canUndo).toBe(false);
+    await wall.finish();
+    expect(sent('post', '/walls').filter(([, path]) => path === '/walls').map(([, , body]) => body.spec.people.cards)).toEqual([{ bn3: { ...bn3 }, b41: { ...b41 } }]);
+  });
+
+  it('takes at once what a program saved on it, and leaves alone one nobody touched', async () => {
+    const spec = emptySpec('people');
+    spec.people.cards.bn3 = { x: 0, y: 0 };
+    answers['get /api/cases/c1/walls/North'] = { name: 'North', title: 'North', revision: 1, spec };
+    answers['get /api/cases/c1/walls'] = [{ name: 'North', revision: 1 }];
+    const wall = await opened();
+    await wall.refresh();
+    calls.length = 0;
+    await wall.catchUp();
+    expect(sent('get', '/walls')).toEqual([]);
+    const theirs = structuredClone(spec);
+    theirs.people.cards.b41 = {};
+    answers['get /api/cases/c1/walls/North'] = { name: 'North', title: 'North', revision: 2, spec: theirs };
+    answers['get /api/cases/c1/walls'] = [{ name: 'North', revision: 2 }];
+    await wall.refresh();
+    await wall.catchUp();
+    expect(wall.state.spec.people.cards).toEqual({ bn3: { x: 0, y: 0 }, b41: { x: expect.any(Number), y: expect.any(Number), auto: true } });
+    expect(toast).toHaveBeenCalledWith('This wall was changed elsewhere, and is shown as it is now.');
+  });
+
   it('says a save that failed, and keeps the work for another try', async () => {
     const wall = await opened();
     answers['post /api/cases/c1/walls'] = refuse(500, 'disk full');

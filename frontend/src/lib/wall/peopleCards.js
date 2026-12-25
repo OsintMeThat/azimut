@@ -88,6 +88,9 @@ export function coreOf(box) {
   };
 }
 
+/** Whether a card has its place: one a program put on a wall has none until it is laid out (`seats`). */
+export const isPlaced = (at) => Number.isFinite(at?.x) && Number.isFinite(at?.y);
+
 /**
  * Every card of a wall as it is laid out: `[{ id, shape | kind, entity?, free?, x, y, w, h }]`.
  * A card whose entity left the case is not drawn; its place waits, for the Trash may give it back.
@@ -96,11 +99,11 @@ export function cardsOf(spec, entities) {
   const cards = [];
   for (const [id, at] of Object.entries(spec.people.cards)) {
     const entity = entities[id];
-    if (!entity) continue;
+    if (!entity || !isPlaced(at)) continue;
     const shape = shapeOf(entity, spec);
     cards.push({ id, shape, entity, x: at.x, y: at.y, ...sizeOf({ shape }) });
   }
-  for (const free of spec.people.free) cards.push({ id: free.id, shape: free.kind, kind: free.kind, free, x: free.x, y: free.y, ...sizeOf(free) });
+  for (const free of spec.people.free) if (isPlaced(free)) cards.push({ id: free.id, shape: free.kind, kind: free.kind, free, x: free.x, y: free.y, ...sizeOf(free) });
   return cards;
 }
 
