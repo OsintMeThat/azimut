@@ -140,6 +140,7 @@ def small_case(client, place: Place, name: str = "Kestrel") -> Analyst:
         "Witness", "# Witness\n\nThe first passage.\n\nThe second passage.\n\nThe third passage.\n"
     )
     one.harbour = one.proof("Harbour", one.path(one.photo))
+    one.harbour_id = next(each["id"] for each in one.case.list_entities() if each["type"] == "proof")
     (one.case.path / "list.txt").write_text("one\n", encoding="utf-8")
     one.save(place, PASSWORD)
     return one
