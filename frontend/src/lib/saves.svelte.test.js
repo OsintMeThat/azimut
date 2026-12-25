@@ -90,6 +90,22 @@ describe('when it is read', () => {
     expect(reads()).toBe(2);
   });
 
+  it('does not read again and again for writes that change nothing', async () => {
+    answers.read = IDLE;
+    showSavesOf('c1');
+    await flush(FRONT_MS / 5); // a moment after the case was read, as after a save
+    dispatch({ type: 'wrote', case_id: 'c1' });
+    await flush(WROTE_MS);
+    expect(reads()).toBe(2);
+    for (let k = 0; k < 8; k++) {
+      dispatch({ type: 'wrote', case_id: 'c1' });
+      await flush(1000);
+    }
+    expect(reads()).toBe(2);
+    await flush(CHANGED_MS);
+    expect(reads()).toBe(3);
+  });
+
   it('makes one read of a burst of nudges, and none of another case’s', async () => {
     showSavesOf('c1');
     await flush();

@@ -64,6 +64,7 @@
     if (words?.act === 'first') return place ? 'first' : 'place';
     return words?.act ?? 'reading';
   });
+  const lower = (words) => words.charAt(0).toLowerCase() + words.slice(1);
   const thumbs = (said) => (said?.pictures ?? []).map((one) => (one.startsWith('data:') ? one : fileUrl(caseId, one)));
   const pictures = $derived.by(() => {
     if (view === 'first') return covers;
@@ -271,7 +272,7 @@
     {:else if view === 'mine-first'}
       <h3>{capital(who)} saved {whenSaid(theirs.at)}, while you worked</h3>
       <p>Yours goes beside it. Nothing is replaced.</p>
-      <p class="small">Yours: {changeWords(due)}.</p>
+      <p class="small">Yours: {lower(changeWords(due))}.</p>
       {@render open()}
       <div class="end">
         {@render to()}
@@ -280,7 +281,7 @@
 
     {:else if view === 'get'}
       <h3>From {who}, {whenSaid(theirs.at)}</h3>
-      <p>{changeWords(theirs.changes) || 'Nothing of the case itself changed'}{theirs.saves > 1 ? `, in ${theirs.saves} saves` : ''}.</p>
+      <p>{changeWords(theirs.changes) || 'Nothing new in the case'}{theirs.saves > 1 ? `, in ${theirs.saves} saves` : ''}.</p>
       <div class="end">
         <span class="to">You changed nothing since</span>
         <button class="btn btn-primary" title="Bring it into this case" disabled={busy} onclick={get}>Get it</button>
@@ -288,7 +289,7 @@
 
     {:else if view === 'join'}
       <h3>{capital(who)} worked on it too</h3>
-      <p>{changeWords(theirs.changes) || 'Nothing of the case itself changed'}. Both versions are saved.</p>
+      <p>{changeWords(theirs.changes) || 'Nothing new in the case'}. Both versions are saved.</p>
       <div class="end">
         <span></span>
         <button class="btn btn-primary" title="Choose what to keep where you both changed the same thing" disabled={busy} onclick={() => act(openJoin)}>Put together</button>

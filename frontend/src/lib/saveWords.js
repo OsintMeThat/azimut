@@ -103,7 +103,7 @@ export function changeWords(said, { most = 6 } = {}) {
   }
   if (said.links) groups.push(`${count(said.links, 'link', 'links')} changed`);
   // folders, tasks, settings of the case, or everything when the last list was lost
-  if (!groups.length) return said.other ? 'The case itself changed' : '';
+  if (!groups.length) return said.other ? 'Tasks, folders or settings changed' : '';
   return groups.join(', ');
 }
 

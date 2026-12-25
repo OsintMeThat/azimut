@@ -57,7 +57,7 @@ describe('what changed', () => {
   });
 
   it('says something when only the case itself moved, and nothing when nothing did', () => {
-    expect(changeWords(said([], { other: true }))).toBe('The case itself changed');
+    expect(changeWords(said([], { other: true }))).toBe('Tasks, folders or settings changed');
     expect(changeWords(said([]))).toBe('');
     expect(changeWords(null)).toBe('');
   });

@@ -119,6 +119,8 @@ export function showSavesOf(caseId) {
 
 let timer = 0;
 let due = Infinity;
+/** When the page's own writes last had, or will have, the case read. */
+let wroteBy = 0;
 function readBy(moment) {
   if (moment >= due) return;
   due = moment;
@@ -141,9 +143,14 @@ export function watchSaves() {
   const stops = [
     onEvent('online', (event) => ofCase(event) && readBy(Date.now() + GATHER_MS)),
     onEvent('changed', (event) => ofCase(event) && readBy(Math.max(Date.now() + GATHER_MS, readAt + CHANGED_MS))),
-    // "Saved" stops being true at the first write; how many more there are can wait for the quiet read
-    onEvent('wrote', (event) => ofCase(event) && saves.state?.linked && !saves.state.due
-      && readBy(Math.max(Date.now() + WROTE_MS, readAt + CHANGED_MS))),
+    // "Saved" stops being true at the first write; how many more there are can wait for the quiet read,
+    // and so can a write that turned out to change nothing
+    onEvent('wrote', (event) => {
+      if (!ofCase(event) || !saves.state?.linked || saves.state.due) return;
+      const moment = Math.max(Date.now() + WROTE_MS, wroteBy + CHANGED_MS);
+      if (Date.now() >= wroteBy) wroteBy = moment;
+      readBy(moment);
+    }),
   ];
   const quiet = setInterval(() => readIfOlder(QUIET_MS), 10_000);
   window.addEventListener('focus', front);
@@ -152,7 +159,7 @@ export function watchSaves() {
     for (const stop of stops) stop();
     clearInterval(quiet);
     clearTimeout(timer);
-    due = Infinity;
+    [due, wroteBy] = [Infinity, 0];
     window.removeEventListener('focus', front);
     document.removeEventListener('visibilitychange', front);
   };
