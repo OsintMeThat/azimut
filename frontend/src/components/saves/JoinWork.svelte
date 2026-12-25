@@ -70,7 +70,7 @@
   async function prepare() {
     [plan, trouble, run] = [null, '', null];
     try {
-      const ended = await followRun(await prepareJoin(caseId), { step: (now) => (run = now), signal: watching.signal });
+      const ended = await followRun(await prepareJoin(caseId), { step: (now) => { run = now; }, signal: watching.signal });
       if (watching.signal.aborted) return;
       if (ended.state === 'done') {
         plan = ended.result;
@@ -87,7 +87,7 @@
     [applying, trouble] = [true, ''];
     try {
       const ended = await followRun(await applyJoin(caseId, plan.plan, $state.snapshot(answers)), {
-        step: (now) => (run = now), signal: watching.signal,
+        step: (now) => { run = now; }, signal: watching.signal,
       });
       if (watching.signal.aborted) return;
       if (ended.state !== 'done') {
