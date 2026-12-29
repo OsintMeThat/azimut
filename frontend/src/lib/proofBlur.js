@@ -13,6 +13,8 @@
  * picture's pixels, so the patch is the same whatever screen the proof is on.
  */
 
+import { blurPatch, blurRadiusFor } from './proofSurface.js';
+
 /** The blur's strength in the working copy's pixels, past which the copy is shrunk. */
 export const WORK_RADIUS = 8;
 /** How many patches are kept, and how many working pixels they may hold in all. */
@@ -116,4 +118,23 @@ export function createBlurCache({ blur, makeCanvas = newCanvas, cap = KEPT_CAP, 
     pixels: () => pixels,
     clear: () => { kept.clear(); pixels = 0; },
   };
+}
+
+/** Konva's own blur, as `createBlurCache` takes it. */
+export const konvaBlur = (Konva) => (data, radius) => Konva.Filters.Blur.call({ blurRadius: () => radius }, data);
+
+/**
+ * What a blur box shows in place of the picture under it, in the box's own space: `{ image,
+ * dx, dy, w, h, turn }`, `image` laid at (`dx`, `dy`) at `w` × `h`, turned by `turn`, and
+ * clipped to the box. `surface` is the picture and the part of it drawn, `{ img,
+ * sourceNatural, crop }`. Null when the box is off the picture, or when its pixels cannot be
+ * read: the caller then covers the box. Geo Proof and a thread's recap map both hide by it.
+ */
+export function blurredBox(patches, box, surface) {
+  const radius = blurRadiusFor(box);
+  // A turned box still hides the ground it stands on: the patch is read upright and turned
+  // back the other way inside the box (`blurPatch`).
+  const patch = surface?.img ? blurPatch(box, surface.sourceNatural, surface.crop, radius) : null;
+  const image = patch ? patches.patch(surface.img, patch.crop, radius) : null;
+  return image ? { ...patch, image } : null;
 }

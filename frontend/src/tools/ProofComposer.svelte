@@ -115,8 +115,6 @@
     viewCentrePoint,
   } from '../lib/proofEdits.js';
   import {
-    blurPatch,
-    blurRadiusFor,
     cutToSourceCrop,
     fitSurfaceCut,
     isQuarterTurn,
@@ -143,7 +141,7 @@
   import { isModel } from '../lib/icons/catalog.js';
   import { drawModelRing } from '../lib/proofModelRing.js';
   import { stampNodes } from '../lib/proofStamp.js';
-  import { createBlurCache } from '../lib/proofBlur.js';
+  import { blurredBox, createBlurCache, konvaBlur } from '../lib/proofBlur.js';
   import { pickedModelView } from '../lib/proofModelNode.js';
   import {
     assetName, base64Of, PASTE_TYPES, MAX_PASTES, MAX_PASTE_BYTES,
@@ -6129,12 +6127,9 @@
    */
   // Each blurred patch is worked out once and laid down again by every rebuild
   // after it (`lib/proofBlur.js`), with Konva's own blur.
-  const blurPatches = createBlurCache({
-    blur: (data, radius) => Konva.Filters.Blur.call({ blurRadius: () => radius }, data),
-  });
+  const blurPatches = createBlurCache({ blur: konvaBlur(Konva) });
 
   function makeBlurNode(s, surface, { live = true } = {}) {
-    const radius = blurRadiusFor(s);
     const turn = s.rotation ?? 0;
     const group = new Konva.Group({
       // a zoom inset draws a still copy: same pixels, nothing to pick or drag
@@ -6168,23 +6163,17 @@
 
     const paint = () => {
       for (const node of group.find('.blur-fill')) node.destroy();
-      // A turned box still hides the ground it stands on: the patch is read
-      // upright and turned back the other way inside the box (`blurPatch`).
-      const patch = surface?.img
-        ? blurPatch(
-            { x: group.x(), y: group.y(), w: s.w, h: s.h, rotation: group.rotation() },
-            surface.sourceNatural,
-            surface.crop,
-            radius
-          )
-        : null;
-      // A picture that cannot be read back is covered like one still loading.
-      const blurred = patch ? blurPatches.patch(surface.img, patch.crop, radius) : null;
+      // Null while the picture loads, or when it cannot be read back: the box is covered then.
+      const blurred = blurredBox(
+        blurPatches,
+        { x: group.x(), y: group.y(), w: s.w, h: s.h, rotation: group.rotation() },
+        surface
+      );
       const node = blurred
         ? new Konva.Image({
-            name: 'blur-fill', image: blurred,
-            x: patch.dx, y: patch.dy, rotation: patch.turn,
-            width: patch.w, height: patch.h, listening: false,
+            name: 'blur-fill', image: blurred.image,
+            x: blurred.dx, y: blurred.dy, rotation: blurred.turn,
+            width: blurred.w, height: blurred.h, listening: false,
           })
         : new Konva.Rect({
             name: 'blur-fill', x: 0, y: 0, width: s.w, height: s.h,

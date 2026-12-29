@@ -550,6 +550,131 @@ def test_a_proof_on_a_video_names_its_unmarked_footage(client, tmp_path):
     assert next(s for s in _scenes(client, cid, video)["scenes"] if s["proof"] == "Yard")["footage"] == wide
 
 
+def _lay(cid, name, panels, shapes=(), **spec):
+    """The proof `name` as Geo Proof saves one: its panels by file, with their crop and
+    marks. Written straight to its spec, which is all the scenes read."""
+    path = _spec(cid, name)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    saved["panels"] = [{"id": f"p{i}", "natural": [320, 240], **panel} for i, panel in enumerate(panels)]
+    path.write_text(json.dumps({**saved, "shapes": list(shapes), **spec}), encoding="utf-8")
+
+
+BLUR = {"id": "s1", "kind": "blur", "panel": "p0", "x": 40, "y": 30, "w": 60, "h": 20, "rotation": 5}
+
+
+@needs_ffmpeg
+def test_a_proof_says_what_it_hides_of_its_footage(client, tmp_path):
+    """A thread's recap map draws this footage again: it must know what the proof hides,
+    or it would show it in the clear."""
+    cid = _case(client)
+    video = _video(client, cid, tmp_path)
+    frame, late = _cut(client, cid, video, 0.5), _cut(client, cid, video, 2.5)
+    photo = _upload_png(client, cid)
+    _proof(client, cid, "Gate", frame)
+
+    def shown():
+        row = next(s for s in _scenes(client, cid, video)["scenes"] if s["proof"] == "Gate")
+        return row["footage"], row["footage_hides"], row["footage_held"]
+
+    assert shown() == (frame, None, False)
+    # a light fill tints what is under it, and an outline hides nothing
+    ring = {"kind": "ellipse", "panel": "p0", "x": 90, "y": 80, "w": 30, "h": 20, "color": "#2979ff"}
+    _lay(cid, "Gate", [{"src": frame}], [{**ring, "fillOpacity": 0.35}, {**ring, "kind": "rect"}])
+    assert shown() == (frame, None, False)
+
+    # a blur box, and a filled ellipse over the picture, in the picture's own pixels
+    _lay(cid, "Gate", [{"src": frame}], [BLUR, {**ring, "fillOpacity": 1}])
+    plain = {"size": [320, 240], "crop": None, "cut": None, "rotation": 0}
+    assert shown() == (frame, {**plain, "boxes": [
+        {"kind": "blur", "x": 40, "y": 30, "w": 60, "h": 20, "rotation": 5},
+        {"kind": "cover", "shape": "ellipse", "color": "#2979ff", "x": 90, "y": 80, "w": 30, "h": 20, "rotation": 0},
+    ]}, True)
+
+    # a crop leaves the rest out, and its marks are measured from it
+    crop = {"x": 100, "y": 50, "w": 200, "h": 150}
+    _lay(cid, "Gate", [{"src": frame, "crop": crop}], [BLUR])
+    path, hides, held = shown()
+    assert (path, held, hides["crop"]) == (frame, True, crop)
+    assert [(box["x"], box["y"]) for box in hides["boxes"]] == [(140, 80)]
+    cut = {"x": -60, "y": -40, "w": 120, "h": 80}
+    _lay(cid, "Gate", [{"src": frame, "cut": cut, "rotation": 8}])
+    assert shown() == (frame, {**plain, "cut": cut, "rotation": 8, "boxes": []}, True)
+
+    # the same frame laid twice: hidden on one, it is hidden
+    _lay(cid, "Gate", [{"src": frame}, {"src": frame}], [{**BLUR, "panel": "p1"}])
+    assert len(shown()[1]["boxes"]) == 1
+    # another picture of the scene blurred: this one is shown, the video's own frames are not
+    for other in (late, photo):
+        _lay(cid, "Gate", [{"src": frame}, {"src": other}], [{**BLUR, "panel": "p1"}])
+        assert shown() == (frame, None, True)
+
+
+@needs_ffmpeg
+def test_footage_hidden_where_nobody_can_say_what_it_covers_is_no_picture(client, tmp_path):
+    cid = _case(client)
+    video = _video(client, cid, tmp_path)
+    frame = _cut(client, cid, video, 0.5)
+    _proof(client, cid, "Gate", frame)
+
+    def shown():
+        row = next(s for s in _scenes(client, cid, video)["scenes"] if s["proof"] == "Gate")
+        return row["footage"], row["footage_hides"], row["footage_held"]
+
+    cover = {"kind": "rect", "x": 40, "y": 30, "w": 60, "h": 20, "color": "#000000", "fillOpacity": 1}
+    nothing = (None, None, True)
+    # free on the page, over an enlargement, on a picture gone from the proof, or unreadable
+    for mark in ({**cover, "panel": "page"}, {**cover, "panel": "zoom-1"}, cover, {**BLUR, "w": "wide"}, {**BLUR, "x": None}):
+        _lay(cid, "Gate", [{"src": frame}], [mark])
+        assert shown() == nothing, mark
+    # and a picture whose size the proof does not say
+    _lay(cid, "Gate", [{"src": frame, "natural": None}], [BLUR])
+    assert shown() == nothing
+    # a mark on a picture pasted over the page hides that picture's pixels
+    _lay(cid, "Gate", [{"src": frame}], [{**BLUR, "panel": "paste-1"}], pastes=[{"id": "paste-1", "natural": [80, 60]}])
+    assert shown() == (frame, None, True)
+
+
+@needs_ffmpeg
+def test_a_proof_with_no_footage_of_its_own_hides_what_its_pictures_do(client, tmp_path, monkeypatch):
+    """The recap map stands a frame of the video in for a proof that lays none out, but not
+    for one that blurs or crops its picture of the scene. One on a map capture says nothing
+    of the footage."""
+    cid = _case(client)
+    video = _video(client, cid, tmp_path)
+    photo = _upload_png(client, cid)
+    _proof(client, cid, "Gate", photo)
+    scene = {"video": video, "moments": [{"start": 1.0, "end": None}]}
+    _lay(cid, "Gate", [{"src": photo}], scene=scene)
+
+    def held():
+        row = next(s for s in _scenes(client, cid, video)["scenes"] if s["proof"] == "Gate")
+        assert (row["footage"], row["footage_hides"]) == (None, None)
+        return row["footage_held"]
+
+    assert held() is False
+    crop = {"x": 10, "y": 10, "w": 50, "h": 50}
+    for panel, marks in (({"src": photo, "crop": crop}, []), ({"src": photo}, [BLUR])):
+        _lay(cid, "Gate", [panel], marks, scene=scene)
+        assert held() is True
+        with monkeypatch.context() as patch:
+            patch.setattr(satellite_engine, "is_capture", lambda item: item["path"] == photo)
+            assert held() is False
+
+
+@needs_ffmpeg
+def test_a_frame_cropped_in_inspect_holds_the_video_back(client, tmp_path):
+    cid = _case(client)
+    video = _video(client, cid, tmp_path)
+    res = client.post(f"/api/cases/{cid}/inspect/save-frames", json={"items": [
+        {"path": video, "time": 0.5, "ops": [{"op": "crop", "params": {"x": 0, "y": 0, "w": 0.5, "h": 0.5}}]},
+    ]})
+    assert res.status_code == 200, res.text
+    frame = res.json()["saved"][0]["item"]["path"]
+    _proof(client, cid, "Gate", frame)
+    row = next(s for s in _scenes(client, cid, video)["scenes"] if s["proof"] == "Gate")
+    assert (row["footage"], row["footage_hides"], row["footage_held"]) == (frame, None, True)
+
+
 # -- the video and the draft a proof's scene names ----------------------------------------
 
 

@@ -92,10 +92,12 @@ function instantOf(slide) {
 /**
  * The places a thread's slides pin (`videoThread.videoSlides`), each its conclusion's
  * point, numbered as `#scenes` numbers them: `{ number, name, time, lon, lat, country,
- * footage, at, moment }`. `country` is the one the case knows, `footage` the first panel
- * of the proof cut from the video, `at` the instant that shows it, and `moment` the first
- * passage it is in, `{ start, end }`, null for a proof with no time in the video. A slide
- * with no point to pin keeps its number and is left off the map.
+ * footage, hides, held, at, moment }`. `country` is the one the case knows, `footage` the
+ * first panel of the proof cut from the video, `hides` what the proof hides of it and
+ * `held` whether the video's own frames must stay out (`engine/scenes.footage_shown`),
+ * `at` the instant that shows it, and `moment` the first passage it is in, `{ start, end
+ * }`, null for a proof with no time in the video. A slide with no point to pin keeps its
+ * number and is left off the map.
  */
 export function recapPlaces(slides) {
   return (slides ?? []).flatMap((slide, i) => {
@@ -105,7 +107,8 @@ export function recapPlaces(slides) {
       number: i + 1, name: slide.name, time: placeTime(slide.moments), lon: point.lon, lat: point.lat,
       // the case says a place as its region and its country, "Al Jawf, Yemen"
       country: String(slide.row?.place ?? '').split(', ').at(-1),
-      footage: slide.row?.footage ?? null, at: instantOf(slide), moment: momentOf(slide),
+      footage: slide.row?.footage ?? null, hides: slide.row?.footage_hides ?? null, held: slide.row?.footage_held === true,
+      at: instantOf(slide), moment: momentOf(slide),
     }];
   });
 }

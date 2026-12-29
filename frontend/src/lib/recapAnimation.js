@@ -95,7 +95,8 @@ export async function animateRecapMap(places, options, {
       if (scenes) {
         for (const number of beat.places) {
           const box = plan.pictures.find((one) => one.number === number)?.box;
-          const part = box && video ? playedPart(map.places.find((one) => one.number === number)?.moment, held, length) : null;
+          const place = map.places.find((one) => one.number === number);
+          const part = box && video && !place?.held ? playedPart(place?.moment, held, length) : null;
           if (!part) continue;
           clips.push({ number, src: video, start: part[0], end: part[1], box: clipBox(box), fit: 'cover' });
           playing.set(number, await frame(part[0]).catch((error) => { throw new Error(`the video could not be read (${error.message})`); }));

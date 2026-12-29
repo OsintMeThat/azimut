@@ -34,6 +34,27 @@ describe('a place\'s picture', () => {
     expect(frame).toHaveBeenCalledTimes(2);
   });
 
+  it('is drawn with what its proof hides hidden, and is none when it cannot be: never the raw one, nor the video\'s', async () => {
+    const hides = { size: [1280, 720], crop: null, cut: null, rotation: 0, boxes: [{ kind: 'blur', x: 1, y: 2, w: 30, h: 40, rotation: 0 }] };
+    const [panel, frame] = [vi.fn(async () => 'raw'), vi.fn(async () => 'raw frame')];
+    const shown = vi.fn(async () => 'hidden');
+    const load = footageLoader('case-1', 'media/convoy.mp4', { panel, frame, shown });
+    expect(await load({ ...PLACE, hides, held: true })).toBe('hidden');
+    expect(shown).toHaveBeenCalledWith('case-1', 'frames/bridge.jpg', hides, expect.any(Number));
+    // a box added since: another picture, not the one read before
+    await load({ ...PLACE, hides: { ...hides, boxes: [...hides.boxes, hides.boxes[0]] }, held: true });
+    expect(shown).toHaveBeenCalledTimes(2);
+
+    const failing = footageLoader('case-1', 'media/convoy.mp4', { panel, frame, shown: async () => { throw new Error('unreadable'); } });
+    expect(await failing({ ...PLACE, hides, held: true })).toBeNull();
+    // hidden where nobody can say what stands under it: no picture of the proof, and none of the video
+    expect(await failing({ ...PLACE, footage: null, hides: null, held: true })).toBeNull();
+    // a held picture gone from the case is not replaced either
+    const gone = footageLoader('case-1', 'media/convoy.mp4', { panel: async () => { throw new Error('404'); }, frame });
+    expect(await gone({ ...PLACE, held: true })).toBeNull();
+    expect([panel.mock.calls.length, frame.mock.calls.length]).toEqual([0, 0]);
+  });
+
   it('is cut by the app from the case\'s own video, nothing filed', async () => {
     const fetchSpy = vi.fn(async () => new Response(new Blob(['jpeg'])));
     vi.stubGlobal('fetch', fetchSpy);

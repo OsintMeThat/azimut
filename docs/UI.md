@@ -6908,6 +6908,13 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
     a single frame before a collage (`footage` in `GET /scenes`), else the video's frame
     at the place's first moment. They all take one shape, the footage's, between 4:5 and
     16:9. A place with no picture keeps its dot and its label.
+  - **What a proof hides stays hidden.** A blur box, a box or an ellipse filled at half or
+    more, a crop and a cut are drawn on that footage as the proof draws them, with Geo
+    Proof's own blur (`footage_hides` in `GET /scenes`, `recap/hidden.js`). Where that
+    cannot be done, a filled box free on the page or a file replaced since, the place has
+    no picture: never the raw one, nor a frame of the video. The animation shows such a
+    place still, since what is hidden moves, and a line under **Animated** names it. A mark
+    on a map capture and a picture laid over another hide nothing of the footage.
   - **Its choices**, each redrawn at once on a small preview (480 × 270, a dozen tiles or
     so): **Background**, Satellite (Esri World Imagery, the app's default basemap) or Map
     (OpenStreetMap); **Line in video order**, a dashed line from place to place, off by

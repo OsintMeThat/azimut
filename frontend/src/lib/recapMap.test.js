@@ -38,9 +38,9 @@ const draw = async (options = {}, deps = {}, places = PLACES) => {
 describe('the places it pins', () => {
   it('numbers them as #scenes does, with their times in the video, their country and their footage', () => {
     expect(PLACES).toEqual([
-      { number: 1, name: 'bridge', time: '0:05–0:07 +1', lat: 16.05, lon: 44.1, country: 'Yemen', footage: 'frames/bridge.jpg', at: 6, moment: { start: 5, end: 7 } },
-      { number: 2, name: 'gate', time: '1:00', lat: 16.21, lon: 44.32, country: '', footage: null, at: 60, moment: { start: 60, end: null } },
-      { number: 3, name: 'village', time: '', lat: 15.92, lon: 44.55, country: '', footage: null, at: 40, moment: null },
+      { number: 1, name: 'bridge', time: '0:05–0:07 +1', lat: 16.05, lon: 44.1, country: 'Yemen', footage: 'frames/bridge.jpg', hides: null, held: false, at: 6, moment: { start: 5, end: 7 } },
+      { number: 2, name: 'gate', time: '1:00', lat: 16.21, lon: 44.32, country: '', footage: null, hides: null, held: false, at: 60, moment: { start: 60, end: null } },
+      { number: 3, name: 'village', time: '', lat: 15.92, lon: 44.55, country: '', footage: null, hides: null, held: false, at: 40, moment: null },
     ]);
   });
 

@@ -78,6 +78,14 @@ describe('the animation', () => {
     expect(away.beats[0].tween).toBeUndefined();
   });
 
+  it('keeps a place still where its proof hides something: neither its passage nor a frame of the video', async () => {
+    const held = PLACES.map((one) => ({ ...one, held: one.number === 2 }));
+    const { beats, frames } = await make(SCENES, {}, held);
+    const clips = beats.flatMap((one) => one.clips ?? []);
+    expect(clips.map((one) => one.start)).toEqual([18.5, 70]);
+    expect(frames.some(({ time }) => time >= 59 && time <= 61)).toBe(false);
+  });
+
   it('lets go of the video\'s frames it read, and says what it is drawing', async () => {
     const { frames, said } = await make();
     expect(frames).toHaveLength(6);
