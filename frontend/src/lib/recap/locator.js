@@ -11,20 +11,22 @@
 import { areaAt, orthographic, ringsOf } from '../plate/globe2d.js';
 
 const RAD = Math.PI / 180;
-/** The least and the most of the world a locator shows, as the half height of its box over the earth's radius. */
-const LEAST = Math.sin(3.5 * RAD);
-const MOST = Math.sin(40 * RAD);
+/** The least and the most of the world a locator shows either side of its middle, from top to bottom, in degrees. */
+const [LEAST, MOST] = [3.5, 40];
+/** Nearer for a country with a piece as small as Gaza, which the spot's dot would hide: so many times its size, and no less than this. */
+const [ROUND_A_PIECE, NEAREST] = [2.4, 1.2];
 /** The most round islands far from any land, as in the Pacific: the whole face of the globe across the box. */
 const GLOBE = 0.8;
 /** How far from the spot a country's outline still frames it, in degrees: its far islands do not. */
 const REACH = 28;
 
-/** How far an outline goes, in degrees, to be known at a glance, as New Zealand and not New Caledonia. */
-const A_LAND = 6;
-const known = (ring) => {
+/** How far an outline goes, in degrees. */
+const sizeOf = (ring) => {
   const [lons, lats] = [ring.map(([lon]) => lon), ring.map(([, lat]) => lat)];
-  return Math.hypot(Math.max(...lons) - Math.min(...lons), Math.max(...lats) - Math.min(...lats)) >= A_LAND;
+  return Math.hypot(Math.max(...lons) - Math.min(...lons), Math.max(...lats) - Math.min(...lats));
 };
+/** How far one goes to be known at a glance, as New Zealand and not New Caledonia. */
+const A_LAND = 6;
 
 /** The world's name for a country where it differs from the case's (`engine/countries.py`). */
 const WORLD_NAMES = Object.freeze({
@@ -38,6 +40,8 @@ const WORLD_NAMES = Object.freeze({
   'United States': 'United States of America',
 });
 const CASE_NAMES = Object.fromEntries(Object.entries(WORLD_NAMES).map(([own, world]) => [world, own]));
+/** Ground a case names after the country holding it, as the geocoder does, and whose it is: the Golan is Syria's. */
+const HELD = Object.freeze({ Israel: 'Syria' });
 
 const vector = ([lon, lat]) => [Math.cos(lat * RAD) * Math.cos(lon * RAD), Math.cos(lat * RAD) * Math.sin(lon * RAD), Math.sin(lat * RAD)];
 const lonLat = ([x, y, z]) => [Math.atan2(y, x) / RAD, Math.atan2(z, Math.hypot(x, y)) / RAD];
@@ -61,11 +65,13 @@ function unproject(lat0, lon0, x, y) {
 
 /**
  * The country a point stands in: the one it is said to be in, else the area of the
- * world's outline it falls in. `{ name, area }`, either null when it is not known: a
- * disputed area has an outline and no name of its own.
+ * world's outline it falls in, which also has the last word on ground another country
+ * holds. `{ name, area }`, either null when it is not known: a disputed area has an
+ * outline and no name of its own.
  */
-export function countryOf(world, point, said = '') {
+export function countryOf(world, point, told = '') {
   const area = areaAt(world, point.lon, point.lat);
+  const said = area?.n && HELD[told] === area.n ? '' : told;
   const named = said ? world?.countries.find((one) => one.n === (WORLD_NAMES[said] ?? said)) ?? null : null;
   const name = said || (area?.n ? CASE_NAMES[area.n] ?? area.n : null);
   return { name: name || null, area: named ?? area };
@@ -100,13 +106,16 @@ export function locatorRegion(world, places, { aspect = 1.25 } = {}) {
   const ys = points.map(([, y]) => y);
   const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
   const [lon, lat] = unproject(spot[1], spot[0], (x0 + x1) / 2, (y0 + y1) / 2);
-  let half = Math.min(MOST, Math.max(LEAST, ((y1 - y0) / 2) * 1.16, ((x1 - x0) / 2 / aspect) * 1.12));
+  const piece = Math.min(...homes.flatMap((home) => ringsOf(home, world.scale).map(sizeOf)));
+  const least = Math.min(LEAST, Math.max(NEAREST, piece * ROUND_A_PIECE));
+  // from here on as the half height of the box over the earth's radius
+  let half = Math.min(Math.sin(MOST * RAD), Math.max(Math.sin(least * RAD), ((y1 - y0) / 2) * 1.16, ((x1 - x0) / 2 / aspect) * 1.12));
   // islands alone in the sea say nothing: wider until some land a reader knows stands well inside
   const from = orthographic(lat, lon);
   let shore = Infinity;
   for (const area of world?.countries ?? []) {
     for (const ring of ringsOf(area, world.scale)) {
-      if (!known(ring)) continue;
+      if (sizeOf(ring) < A_LAND) continue;
       for (const [a, b] of ring) {
         const [x, y, seen] = from(a, b);
         if (seen) shore = Math.min(shore, Math.max(Math.abs(y), Math.abs(x) / aspect));

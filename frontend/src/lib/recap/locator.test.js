@@ -17,6 +17,17 @@ describe('the country', () => {
     expect(countryOf(world, { lon: -98, lat: 39 }, 'United States').area.n).toBe('United States of America');
   });
 
+  it('is Palestine in Gaza, and Syria on the Golan whoever the case says holds it', () => {
+    const gaza = countryOf(world, { lon: 34.467, lat: 31.502 });
+    expect([gaza.name, gaza.area.n]).toEqual(['Palestine', 'Palestine']);
+    for (const said of ['', 'Israel', 'Syria']) {
+      const golan = countryOf(world, { lon: 35.77, lat: 33.267 }, said); // Majdal Shams
+      expect([golan.name, golan.area.n], said).toEqual(['Syria', 'Syria']);
+    }
+    // and Israel where it is
+    expect(countryOf(world, { lon: 35.57, lat: 33.212 }, 'Israel').area.n).toBe('Israel');
+  });
+
   it('is not said for a disputed area nor at sea', () => {
     const disputed = countryOf(world, { lon: 74.8, lat: 34.08 }); // Srinagar
     expect(disputed.area).toBeTruthy();
@@ -51,9 +62,20 @@ describe('the view', () => {
   it('leaves out a country\'s far islands and keeps a small one readable', () => {
     // France from Paris: Europe, not Guiana
     expect(half(region(48.85, 2.35))).toBeLessThan(12);
-    expect(half(region(49.8, 6.1))).toBeCloseTo(3.5, 5);
+    expect(half(region(35.1, 33.4))).toBeCloseTo(3.5, 5); // Cyprus
     // the largest is held to what an inset can show
     expect(half(region(61, 90))).toBeLessThanOrEqual(40.001);
+  });
+
+  it('comes near enough for a piece as small as Gaza to show round its dot', () => {
+    const palestine = region(31.4, 34.37);
+    const at = (lon, lat) => locate(palestine, { x: 0, y: 0, w: 236, h: 188 }, [lon, lat]);
+    const [south, north] = [at(34.22, 31.32), at(34.49, 31.60)];
+    expect(Math.hypot(north[0] - south[0], north[1] - south[1])).toBeGreaterThan(24);
+    // the West Bank whole beside it
+    for (const [x, y] of [at(35.5, 32.4), at(34.9, 31.4)]) expect([x > 0, x < 236, y > 0, y < 188]).toEqual([true, true, true, true]);
+    // never as near as its outline is coarse
+    expect(half(palestine)).toBeGreaterThanOrEqual(1.2);
   });
 
   it('widens round islands until some land a reader knows stands inside', () => {

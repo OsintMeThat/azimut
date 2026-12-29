@@ -11,7 +11,7 @@ const view = (lat, lon, zoom) => ({ lat, lon, zoom, bearing: 0 });
 const way = (lat, lon, zoom, country = '') => approach(world, [place(1, lat, lon, '', { country })], view(lat, lon, zoom));
 const YEMEN = [15.9, 45.17, 12.4];
 /** A country of each kind: wide, tiny, over the 180th meridian, islands, far north. */
-const SOMEWHERE = [YEMEN, [48.5, 37.8, 11], [49.8, 6.1, 13], [-16.8, 179.9, 10, 'Fiji'], [36.4, 25.4, 12, 'Greece'],
+const SOMEWHERE = [YEMEN, [48.5, 37.8, 11], [49.8, 6.1, 13], [31.4, 34.35, 10.7], [-16.8, 179.9, 10, 'Fiji'], [36.4, 25.4, 12, 'Greece'],
   [-41.3, 174.8, 13, 'New Zealand'], [70.2, 68.2, 9, 'Russia'], [39, -98, 14], [-33.5, -70.6, 12]];
 const FLIGHT = Array.from({ length: 61 }, (_, i) => i / 60);
 

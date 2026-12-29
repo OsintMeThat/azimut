@@ -6885,17 +6885,18 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
     less than 1.4 zooms more, as where the imagery ends: how deep it goes there is
     looked up first (`/api/tiles/…?climb=false`), and no ground is drawn from tiles
     magnified past it.
-  - **Where it is.** A locator in a free corner: the country among its neighbours from
-    Map plate's bundled outlines (`lib/plate/world.json`), its name, and the spot, or the
+  - **Where it is.** A locator in a free corner: the country among its neighbours from Map
+    plate's bundled outlines (`lib/plate/world.json`), its name, and the spot, or the
     map's own outline when that is large enough to draw. Round islands it widens until
-    some land shows. Countries are drawn as the globe inset draws them: Ukraine whole with
-    Crimea and the Donbas, an area whose status is open in no country's colour. The country is
-    the one the case holds for the place, else the nearest town's. On satellite, up to
-    five towns are named; a map that holds none points at the nearest one past its edge,
-    with how far it is from the places (*Al Hazm 49 km*, up to 150 km, or 75 km when a
-    nearer one lies hidden on the map). They come from
-    the app's own gazetteer (`GET /api/geo/towns`), written as an English map does, and
-    are credited when one is named. The Map ground names its own.
+    some land shows, and it comes nearer to a country with a piece as small as Gaza.
+    Countries are drawn as the globe inset draws them: Ukraine whole with Crimea and the
+    Donbas, an area whose status is open in no country's colour. The country is the one
+    the case holds for the place, else the nearest town's; on the Golan, which the
+    geocoder puts in Israel, it is Syria. On satellite, up to five towns are named; a map
+    that holds none points at the nearest one past its edge, with how far it is from the
+    places (*Al Hazm 49 km*, up to 150 km, or 75 km when a nearer one lies hidden on the
+    map). They come from the app's own gazetteer (`GET /api/geo/towns`), written as an
+    English map does, and are credited when one is named. The Map ground names its own.
   - **The ground** is calmed so the marks stand out: imagery held between two
     brightnesses, its whites under the labels' and a flat desert given some relief,
     OpenStreetMap paled (`recap/ground.js`). The credit is always printed,
@@ -8297,14 +8298,14 @@ land, the country the map looks at in the accent, a ring and a dot where it look
 Each country is drawn whole within the borders the United Nations recognises,
 whoever holds the ground: Crimea and the Donbas in Ukraine, Abkhazia and South
 Ossetia in Georgia, Transnistria in Moldova, the north of Cyprus in Cyprus,
-Somaliland in Somalia, Nagorno-Karabakh in Azerbaijan. What the United Nations
-leaves open (Kashmir, Western Sahara, the Golan, the Kurils and a few others) is
-drawn apart, dotted round, in no country's colour, and a map looking at one picks
-out the area itself. The same outlines draw **Country focus**, the recap picture's
-locator and the site's map. It covers its disc only: the corners of
-its box show the map under it, and what is drawn on that map runs on under them. It
-has no zoom and no frame of its own, its rim being one, and it does not count among
-the plate's eight maps.
+Somaliland in Somalia, Nagorno-Karabakh in Azerbaijan, the Golan in Syria, Gaza
+with the West Bank in Palestine. What the United Nations leaves open (Kashmir,
+Western Sahara, the Kurils and a few others) is drawn apart, dotted round, in no
+country's colour, and a map looking at one picks out the area itself. The same
+outlines draw **Country focus**, the recap picture's locator and the site's map.
+It covers its disc only: the corners of its box show the map under it, and what is
+drawn on that map runs on under them. It has no zoom and no frame of its own, its
+rim being one, and it does not count among the plate's eight maps.
 
 The legend lists only what the map draws in its frame on the plate's day, one row a
 look, named after the group when it has one style, else after its icon and the

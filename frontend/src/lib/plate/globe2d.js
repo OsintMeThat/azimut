@@ -9,9 +9,10 @@
  * Natural Earth draws a country as it is held. The bundled file puts each back within the
  * borders the United Nations recognises, whoever holds the ground: Crimea and the Donbas in
  * Ukraine, Abkhazia and South Ossetia in Georgia, Transnistria in Moldova, the north of
- * Cyprus in Cyprus, Somaliland in Somalia, Nagorno-Karabakh in Azerbaijan. What the United
- * Nations leaves open (Kashmir, Western Sahara, the Golan…) stays in `disputed`: drawn apart,
- * dotted round, in no country's colour, and a map looking at one picks out the area itself.
+ * Cyprus in Cyprus, Somaliland in Somalia, Nagorno-Karabakh in Azerbaijan, the Golan in
+ * Syria, Gaza with the West Bank in Palestine. What the United Nations leaves open (Kashmir,
+ * Western Sahara, the Kurils…) stays in `disputed`: drawn apart, dotted round, in no
+ * country's colour, and a map looking at one picks out the area itself.
  *
  * Pure but for the drawing, so the projection and the country under a point are read
  * off a test.
