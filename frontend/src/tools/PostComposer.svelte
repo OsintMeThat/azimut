@@ -25,7 +25,7 @@
   import { videoName } from '../lib/proofScene.js';
   import { fileThreadSheet, makeRecapAnimation, makeRecapMap } from './post/threadSheet.js';
   import RecapMap from './post/RecapMap.svelte';
-  import { BACKGROUND_NAMES, mapKind, mapOptions, recapPlaces } from '../lib/recapMap.js';
+  import { BACKGROUND_NAMES, mapKind, mapOptions, recapKey, recapPlaces } from '../lib/recapMap.js';
   import { defaultProofTemplate } from '../lib/proofTemplates.js';
   import { postLabel, THREAD_MIN } from './post/postHome.js';
   import { movedNames } from './post/moved.js';
@@ -608,15 +608,15 @@
       sheet: null, clip: null, link: false, slides: null, left: [], seconds: null, facts: {}, cut: 0, sheetState: '',
       // the recap's picture: the proofs sheet, as every thread had before, or the places
       // on a map (`lib/recapMap.js`), its choices (a picture of each scene among them), and
-      // the file made when the thread last needed its picture with the choices it was made
-      // for (`mapFor`). `mapLive` is whether its tiles may be asked for, never saved: the
-      // analyst pressed for the map. `mapState` is 'making' while the map is drawn and filed.
-      recap: 'sheet', map: null, mapFor: null, mapOptions: mapOptions(), mapLive: false, mapState: '',
-      // the same map as a short video in its place, off until ticked: the file made, with
-      // the choices it was made for as the map's; `stillFor` the choices it could not be
-      // made for, the recap carrying the picture, and `stillWhy` what stopped it; `filming`
-      // what is being drawn, `{ said, share }`
-      animated: false, animation: null, animationFor: null, stillFor: null, stillWhy: '', filming: null,
+      // the file made when the thread last needed its picture, with the places and choices it
+      // was made of (`mapKey`, `recapKey`). `mapLive` is whether its tiles may be asked for,
+      // never saved: the analyst pressed for the map. `mapState` is 'making' while the map is
+      // drawn and filed.
+      recap: 'sheet', map: null, mapKey: null, mapOptions: mapOptions(), mapLive: false, mapState: '',
+      // the same map as a short video in its place, off until ticked: the file made and its
+      // key, as the map's; `stillKey` what it could not be made of, the recap carrying the
+      // picture, and `stillWhy` what stopped it; `filming` what is being drawn, `{ said, share }`
+      animated: false, animation: null, animationKey: null, stillKey: null, stillWhy: '', filming: null,
       // the recap and the video's text each order was left with in this post, by its
       // key, and the words of each post the analyst rewrote, kept through an order that
       // has no such post
@@ -635,13 +635,13 @@
       ...newThread(path(s.video)),
       title: typeof s.title === 'string' ? s.title : null,
       recap: s.recap === 'map' ? 'map' : 'sheet',
-      // a draft keeps its map only while it is the one its choices draw
+      // a map kept with no key, by an earlier build, is made again when the thread needs it
       map: path(s.map),
-      mapFor: path(s.map) ? mapOptions(s.mapOptions) : null,
+      mapKey: path(s.mapKey),
       mapOptions: mapOptions(s.mapOptions),
       animated: s.animated === true,
       animation: path(s.animation),
-      animationFor: path(s.animation) ? mapOptions(s.mapOptions) : null,
+      animationKey: path(s.animationKey),
       order: layout.order,
       own: presetOf(layout.order) ? null : [...layout.order],
       texts: { video: layout.video, place: layout.place },
@@ -663,26 +663,62 @@
       ...(thread.first ? { first: thread.first } : {}),
       ...(thread.extra.length ? { extra: thread.extra.map((one) => ({ text: one.text })) } : {}),
       ...(thread.sheet ? { sheet: thread.sheet } : {}),
-      ...(thread.recap === 'map' ? { recap: 'map', mapOptions: { ...thread.mapOptions } } : {}),
-      ...(madeMap() ? { map: thread.map } : {}),
-      ...(thread.recap === 'map' && thread.animated ? { animated: true } : {}),
-      ...(thread.recap === 'map' && madeAnimation() ? { animation: thread.animation } : {}),
+      ...(thread.recap === 'map' ? { recap: 'map', mapOptions: { ...thread.mapOptions }, ...keptMap() } : {}),
       ...(thread.clip ? { clip: thread.clip } : {}),
       ...(thread.link ? { link: true } : {}),
     };
   }
 
-  /** The video's places as the strip reads them, and how long it runs: `{ slides, left, seconds }`, or null. */
-  async function readThread(caseId, video) {
-    const [answer, probe] = await Promise.all([
-      api.get(`/api/cases/${caseId}/scenes?video=${encodeURIComponent(video)}`).catch(() => null),
-      api.get(`/api/cases/${caseId}/inspect/probe?path=${encodeURIComponent(video)}`).catch(() => null),
-    ]);
+  /** What a draft keeps of the map and of the animation last made, each with what it was made of. */
+  function keptMap() {
+    const kept = (path, key, name) => (path ? { [name]: path, ...(key ? { [`${name}Key`]: key } : {}) } : {});
+    return {
+      ...kept(thread.map, thread.mapKey, 'map'),
+      ...(thread.animated ? { animated: true, ...kept(thread.animation, thread.animationKey, 'animation') } : {}),
+    };
+  }
+
+  /** The video's places as the strip reads them: `{ slides, left }`, or null. */
+  async function readPlaces(caseId, video) {
+    const answer = await api.get(`/api/cases/${caseId}/scenes?video=${encodeURIComponent(video)}`).catch(() => null);
     if (!answer) return null;
     const { slides, left } = videoSlides(answer);
-    const seconds = Number.isFinite(probe?.duration) && probe.duration > 0 ? probe.duration : null;
-    return { slides, left, seconds };
+    return { slides, left };
   }
+
+  /** The video's places, and how long it runs: `{ slides, left, seconds }`, or null. */
+  async function readThread(caseId, video) {
+    const [read, probe] = await Promise.all([
+      readPlaces(caseId, video),
+      api.get(`/api/cases/${caseId}/inspect/probe?path=${encodeURIComponent(video)}`).catch(() => null),
+    ]);
+    return read && { ...read, seconds: Number.isFinite(probe?.duration) && probe.duration > 0 ? probe.duration : null };
+  }
+
+  /**
+   * The thread's places read again: a proof may have been timed, moved, blurred or added
+   * since. A rename is followed first, so the words written for a place stay on it, and
+   * the posts are laid out again only when one of them says or carries something else.
+   */
+  async function readPlacesAgain() {
+    const caseId = caseState.current?.id;
+    const run = postRun;
+    if (!caseId || !thread?.video) return;
+    if (draftName) await followRenames(caseId, draftName);
+    if (run !== postRun || !thread) return;
+    const read = await readPlaces(caseId, thread.video);
+    if (!read || run !== postRun || !thread) return;
+    const laid = () => JSON.stringify(videoPosts(threadInput()).posts);
+    const before = thread.slides && laid();
+    Object.assign(thread, read);
+    if (before && before !== laid()) layoutThread();
+  }
+
+  // Post come back to, or the case changed under it: what it shows is what the case holds.
+  $effect(() => {
+    caseState.rev;
+    if (uiState.tool === 'post') untrack(readPlacesAgain);
+  });
 
   /**
    * Post a video's proofs as one thread: its places read, laid out in this kind's
@@ -726,25 +762,31 @@
     fileSheetIfShown();
   }
 
-  /** Whether two sets of the map's choices draw the same map. */
-  const sameMap = (a, b) => !!a && !!b && JSON.stringify(mapOptions(a)) === JSON.stringify(mapOptions(b));
+  // What a map of the thread's places and choices is made of now, null until its places are
+  // read: a thread opened again carries what it was saved with until then.
+  const keyNow = $derived(thread?.slides ? recapKey(recapPlaces(thread.slides), thread.mapOptions) : null);
+  const isNow = (key) => !keyNow || key === keyNow;
 
-  /** The recap map made for the thread's choices as they stand, or null. */
-  const madeMap = () => (thread?.map && sameMap(thread.mapFor, thread.mapOptions) ? thread.map : null);
+  /** What the recap carries: its map, or the proofs sheet, picked or standing in for places no map can show. */
+  const recapNow = () => (thread.recap === 'map' && (!thread.slides || mapKind(recapPlaces(thread.slides), thread.mapOptions)) ? 'map' : 'sheet');
 
-  /** Whether the recap carries the map animated: asked for, and not refused for these choices. */
-  const goesAnimated = () => !!thread?.animated && !sameMap(thread.stillFor, thread.mapOptions);
+  /** The recap map made of the thread's places and choices as they stand, or null. */
+  const madeMap = () => (thread?.map && isNow(thread.mapKey) ? thread.map : null);
 
-  /** The animated map made for the thread's choices as they stand, or null. */
-  const madeAnimation = () => (goesAnimated() && thread.animation && sameMap(thread.animationFor, thread.mapOptions) ? thread.animation : null);
+  /** Whether the recap carries the map animated: asked for, and not refused for this map. */
+  const goesAnimated = () => !!thread?.animated && !(thread.stillKey && isNow(thread.stillKey));
+
+  /** The animated map made of the thread's places and choices as they stand, or null. */
+  const madeAnimation = () => (goesAnimated() && thread.animation && isNow(thread.animationKey) ? thread.animation : null);
 
   /** What the recap carries of its map: the file made for it, or null while it waits for one. */
   const madeRecap = () => (goesAnimated() ? madeAnimation() : madeMap());
 
-  // The recap carries the map and none made matches its choices: it is made when the
+  // The recap carries the map and none made is of its places and choices: it is made when the
   // thread needs its picture (Publish, the hand-off, Copy, Download), never on a choice.
-  const mapPending = $derived(!!thread?.slides && hasRecap(thread.order) && thread.recap === 'map'
-    && !!mapKind(recapPlaces(thread.slides), thread.mapOptions) && !madeRecap());
+  const mapPending = $derived(!!thread?.slides && hasRecap(thread.order) && recapNow() === 'map' && !madeRecap());
+  // …and the proofs sheet it carries, or all in one does, is not filed yet
+  const sheetPending = $derived(!!thread?.slides && !thread.sheet && usesSheet(thread.order, thread.slides.length, recapNow()));
 
   /** A choice of the map changed: the recap carries the map made for it, or waits for one. Nothing is filed. */
   function setMapOptions(patch) {
@@ -761,13 +803,13 @@
   function setAnimated(on) {
     if (!thread) return;
     thread.animated = on;
-    thread.stillFor = null;
+    thread.stillKey = null;
     thread.stillWhy = '';
     filming?.abort(AGAIN);
     layoutThread();
   }
 
-  // The making under way, shared by every press that needs the map: `{ options, animated, run }`.
+  // The making under way, shared by every press that needs the map: `{ run, key, animated, done }`.
   let mapMaking = null;
   // …and what stops the animation being made: by hand, because its post is left, or, the
   // press going on, because the recap is to carry something else.
@@ -780,51 +822,56 @@
   onDestroy(stopFilming);
 
   /**
-   * Make the map move for these choices and file the video: the recap carries it. Answers
-   * `{ ok, stopped?, again?, gone? }`; one that cannot be made leaves the recap its picture, and says why.
+   * Make the map move and file the video, kept with the `key` of what it is made of: the recap
+   * carries it. Answers `{ ok, stopped?, again?, gone? }`; one that cannot be made leaves the
+   * recap its picture, and says why.
    */
-  async function filmFor(options) {
+  async function filmFor({ key, options, slides }) {
     const run = postRun;
     const stop = new AbortController();
     filming = stop;
     thread.filming = { said: 'Loading the map…', share: 0 };
     try {
-      const path = await makeRecapAnimation(caseState.current?.id, { video: thread.video, slides: thread.slides, options, seconds: thread.seconds }, {
+      const path = await makeRecapAnimation(caseState.current?.id, { video: thread.video, slides, options, seconds: thread.seconds }, {
         signal: stop.signal,
         say: (said, done = 0, total = 0) => {
-          if (run === postRun && thread) thread.filming = { said, share: total ? done / total : 0 };
+          if (run === postRun && thread && filming === stop) thread.filming = { said, share: total ? done / total : 0 };
         },
       });
       if (run !== postRun || !thread) return { ok: false, gone: true };
       thread.animation = path;
-      thread.animationFor = options;
+      thread.animationKey = key;
       return { ok: true };
     } catch (error) {
       if (run !== postRun || !thread) return { ok: false, gone: true };
       if (stop.signal.aborted) return { ok: false, stopped: stop.signal.reason !== AGAIN, again: true };
-      thread.stillFor = options;
+      thread.stillKey = key;
       thread.stillWhy = error?.message ?? String(error);
       sayMapFailed('The animated map could not be made, so the recap carries the picture.', error, options, 'Animated recap map not made');
       return { ok: false };
     } finally {
-      if (filming === stop) filming = null;
-      if (run === postRun && thread) thread.filming = null;
+      // another may have taken its place, for a choice changed meanwhile
+      if (!filming || filming === stop) {
+        filming = null;
+        if (run === postRun && thread) thread.filming = null;
+      }
     }
   }
 
-  /** Make what the recap carries for these choices and file it, animated or not. Answers `{ ok, error?, stopped?, gone? }`. */
-  async function makeMapFor(options, animated) {
+  /** Make the map the recap carries as it stands now and file it, animated or not. Answers `{ ok, error?, stopped?, gone? }`. */
+  async function makeMapNow(making) {
     const caseId = caseState.current?.id;
-    const run = postRun;
+    const { run, key, animated } = making;
+    const asked = { key, options: { ...thread.mapOptions }, slides: thread.slides };
     thread.mapState = 'making';
     try {
-      const film = animated ? await filmFor(options) : null;
+      const film = animated ? await filmFor(asked) : null;
       if (film?.gone || film?.again) return film;
-      if (!film?.ok && !madeMap()) {
-        const path = await makeRecapMap(caseId, { video: thread.video, slides: thread.slides, options });
+      if (!film?.ok && !(thread.map && thread.mapKey === key)) {
+        const path = await makeRecapMap(caseId, { video: thread.video, slides: asked.slides, options: asked.options });
         if (run !== postRun || !thread) return { ok: false, gone: true };
         thread.map = path;
-        thread.mapFor = options;
+        thread.mapKey = key;
       }
       // its tiles were asked on this press: the preview shows them too
       thread.mapLive = true;
@@ -835,34 +882,71 @@
     } catch (error) {
       return { ok: false, error, gone: run !== postRun || !thread };
     } finally {
-      if (run === postRun && thread) thread.mapState = '';
-      if (mapMaking?.options === options) mapMaking = null;
+      if (mapMaking === making) {
+        mapMaking = null;
+        if (run === postRun && thread) thread.mapState = '';
+      }
     }
   }
 
+  /** What the recap carries, as a sentence names it. */
+  const recapWord = () => (recapNow() === 'map' ? 'recap map' : 'proofs sheet');
+
+  /** The files of the post the recap's picture goes on, or null for a thread with no such post. */
+  function recapFiles() {
+    const role = isAllInOne(thread.order) ? 'all' : 'recap';
+    return thread.first === role ? firstMedia : extraTweets.find((one) => one.key === role)?.mediaPaths ?? null;
+  }
+
+  /** Whether the recap waits for the proofs sheet: not one the analyst gave a picture of their own. */
+  const needsSheet = () => sheetPending && !recapFiles()?.some((path) => path !== thread.map && path !== thread.animation);
+
   /**
-   * The recap map a press needs, made first when the recap carries the map and none made
-   * matches its choices. Answers whether the press may go on; when the map could not be
-   * made, `stopped` says so, with a report to copy. An animation stopped by hand ends the press.
+   * The recap's picture a press needs, made first: its map when none made is of its places
+   * and choices, or the proofs sheet. Whatever is chosen meanwhile is what is made, however
+   * often. Answers whether the press may go on; a picture that could not be made is said by
+   * `stopped(what)`, a map's with a report to copy. An animation stopped by hand ends the press.
    */
-  async function readyRecapMap(stopped) {
-    // a choice changed while it was made: made again for the choice that stands
-    for (let tries = 0; mapPending && tries < 3; tries += 1) {
-      const options = { ...thread.mapOptions };
-      const animated = goesAnimated();
-      if (!mapMaking || mapMaking.animated !== animated || !sameMap(mapMaking.options, options)) {
-        filming?.abort(AGAIN);
-        mapMaking = { options, animated, run: makeMapFor(options, animated) };
+  async function readyRecap(stopped) {
+    const run = postRun;
+    while (thread && (mapPending || needsSheet())) {
+      if (!mapPending) {
+        await fileSheetIfShown();
+        if (run !== postRun) return false;
+        if (needsSheet()) {
+          toast(stopped('proofs sheet'), 'warn', 12000);
+          return false;
+        }
+        continue;
       }
-      const made = await mapMaking.run;
+      const animated = goesAnimated();
+      const options = { ...thread.mapOptions };
+      let making = mapMaking;
+      if (making?.run !== run || making.animated !== animated || making.key !== keyNow) {
+        filming?.abort(AGAIN);
+        making = mapMaking = { run, key: keyNow, animated };
+        making.done = makeMapNow(making);
+      }
+      const made = await making.done;
       if (made.gone || made.stopped) return false;
-      if (made.again) continue;
-      if (!made.ok) {
-        sayMapFailed(stopped, made.error, options);
+      if (!made.ok && !made.again && mapPending) {
+        sayMapFailed(stopped('recap map'), made.error, options);
         return false;
       }
     }
-    return !mapPending;
+    if (run !== postRun) return false;
+    if (thread && recapFiles()?.length === 0) toast('The recap has no picture', 'warn');
+    return true;
+  }
+
+  /**
+   * What a press sends, brought up to date before its words are copied: the places as the
+   * case holds them, and the posts as they read once a picture still to make is on the recap.
+   */
+  async function readyWords() {
+    if (!thread) return;
+    await readPlacesAgain();
+    if (thread && (mapPending || needsSheet())) layoutThread();
   }
 
   /** The map could not be made: one sentence, and what happened for a report. */
@@ -879,15 +963,17 @@
 
   /** The animated map made on its own press, to be seen before the thread goes; asked again after a refusal. */
   async function makeAnimationNow() {
-    if (thread.stillFor) setAnimated(true);
-    await readyRecapMap('The recap map could not be made.');
+    if (thread.stillKey) setAnimated(true);
+    await readPlacesAgain();
+    await readyRecap((what) => `The ${what} could not be made.`);
   }
 
-  /** The recap's map, made first when it is to make, downloaded. */
-  async function downloadRecapMap() {
-    if (!(await readyRecapMap('The recap map could not be made, so nothing was downloaded.'))) return;
-    const made = madeRecap();
-    if (made) downloadPostMedia([made]);
+  /** The recap's picture, made first when it is to make, downloaded. */
+  async function downloadRecap() {
+    await readPlacesAgain();
+    if (!(await readyRecap((what) => `The ${what} could not be made, so nothing was downloaded.`))) return;
+    const files = thread && recapFiles();
+    if (files?.length) downloadPostMedia(files);
   }
 
   /** What `#video` says: the thread's title, or an older draft's video title in Media. */
@@ -912,7 +998,7 @@
       link: thread.link,
       facts: thread.facts,
       extra: thread.extra,
-      recap: thread.recap,
+      recap: recapNow(),
       map: goesAnimated() ? null : madeMap(),
       animation: madeAnimation(),
     };
@@ -1027,12 +1113,24 @@
     layoutThread();
   }
 
+  // The sheet being filed, `{ run, done }`: a press that needs it waits for the same one.
+  let sheetMaking = null;
+
   /** The contact sheet, drawn and filed once the order shows one and none is filed yet. */
-  async function fileSheetIfShown() {
-    if (!thread?.slides || thread.sheet || thread.sheetState === 'making') return;
-    if (!usesSheet(thread.order, thread.slides.length, thread.recap)) return;
+  function fileSheetIfShown() {
+    if (!sheetPending) return null;
+    if (sheetMaking?.run !== postRun) {
+      const making = { run: postRun, done: null };
+      sheetMaking = making;
+      making.done = fileSheet().finally(() => {
+        if (sheetMaking === making) sheetMaking = null;
+      });
+    }
+    return sheetMaking.done;
+  }
+
+  async function fileSheet() {
     const caseId = caseState.current?.id;
-    if (!caseId) return;
     const run = postRun;
     thread.sheetState = 'making';
     try {
@@ -1452,13 +1550,15 @@
   // A thread's recap needs its picture once its words are copied: the words go first,
   // while the press still lets the page write the clipboard, then the map is made.
   async function copyAllPressed() {
+    await readyWords();
     await copyAll();
-    await readyRecapMap('The posts are copied, but the recap map could not be made.');
+    await readyRecap((what) => `The posts are copied, but the ${what} could not be made.`);
   }
 
   async function copyFirst() {
+    await readyWords();
     await copy(tweet1);
-    await readyRecapMap('The post is copied, but the recap map could not be made.');
+    await readyRecap((what) => `The post is copied, but the ${what} could not be made.`);
   }
 
   // ---- media picker -------------------------------------------------------
@@ -3026,17 +3126,18 @@
     if (publishing) return;
     publishing = true;
     try {
+      await readyWords();
       // Social intents prefill the first post only. The rest is copied as replies, and a
       // clipboard the browser keeps shut costs the replies, never the hand-off itself.
       const copied = await copyAll(false);
-      // a thread's recap goes with its map, made first, or nothing is opened
-      const making = mapPending;
-      if (!(await readyRecapMap(`The recap map could not be made, so ${targetInfo.label} was not opened.`))) return;
+      // a thread's recap goes with its picture, made first, or nothing is opened
+      const making = mapPending || sheetPending;
+      if (!(await readyRecap((what) => `The ${what} could not be made, so ${targetInfo.label} was not opened.`))) return;
       if (await tryHandOff()) return;
       const url = postComposeUrl(target, bidiSafe(tweet1, target));
-      // the browser may no longer let the page open a tab once the map is made
+      // the browser may no longer let the page open a tab once the picture is made
       if (making && globalThis.navigator?.userActivation?.isActive === false) {
-        toast(`The recap map is made. Open ${targetInfo.label} to post.`, 'info', 0,
+        toast(`The ${recapWord()} is made. Open ${targetInfo.label} to post.`, 'info', 0,
           { label: `Open ${targetInfo.label}`, onClick: () => openCompose(url, copied) });
         return;
       }
@@ -3458,7 +3559,7 @@
                 <span class="attach-chip" title="Made and filed in Media when you publish, copy or download the thread">
                   <Icon name="satellite" size={12} /> {goesAnimated() ? 'Animated recap map' : 'Recap map'}
                 </span>
-                <button class="btn btn-ghost btn-sm" onclick={downloadRecapMap} title="Make the map and download it">
+                <button class="btn btn-ghost btn-sm" onclick={downloadRecap} title="Make the map and download it">
                   <Icon name="download" size={13} /> Download
                 </button>
               {/if}

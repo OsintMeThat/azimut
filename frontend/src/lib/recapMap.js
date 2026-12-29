@@ -33,6 +33,7 @@ import {
 } from './composer.js';
 import { drawMark, markBox } from './proofMark.js';
 import { labelCoords } from './naming.js';
+import { postFingerprint } from './post.js';
 import { momentTime, sortMoments } from './scenes.js';
 import { drawPlan } from './recap/draw.js';
 import { BACKGROUNDS, MAX_TILE_ZOOM, defaultCanvas, drawGround, groundDepth, hasAppTile, loadAppTile } from './recap/ground.js';
@@ -142,6 +143,24 @@ export function scenesFit(places) {
 export function mapKind(places, options) {
   if (mapOptions(options).scenes && scenesFit(places).ok) return 'scenes';
   return recapFit(places).ok ? 'map' : null;
+}
+
+/** Raised with a change to what a map draws, so one made before it is made again. */
+export const DRAWING = 1;
+
+/**
+ * What a map or an animation of these places and choices is made of, as a short key kept
+ * beside its file: the choices, each place's number, time, point and country, its picture
+ * and what its proof hides of it when the map has its scenes, and the drawing itself. A
+ * file kept with another key, or none, is of something else and is made again.
+ */
+export function recapKey(places, options) {
+  const wanted = mapOptions(options);
+  const scenes = mapKind(places, wanted) === 'scenes';
+  const each = (places ?? []).map((one) => [
+    one.number, one.time, one.lon, one.lat, one.country, ...(scenes ? [one.footage, one.at, one.hides, one.held, one.moment] : []),
+  ]);
+  return postFingerprint(JSON.stringify([DRAWING, wanted, each]));
 }
 
 /**

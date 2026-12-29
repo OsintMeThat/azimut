@@ -33,6 +33,12 @@ describe('movedNames — what a rename elsewhere moved under the post open', () 
     ]));
   });
 
+  it('reads a video thread\'s own files renamed in Media, its map and its animation among them', () => {
+    const kinds = ['video', 'clip', 'sheet', 'map', 'animation'];
+    const state = (suffix) => Object.fromEntries(kinds.map((key) => [key, `media/${key}${suffix}`]));
+    expect(movedNames(state(''), state(' 2'))).toEqual(new Map(kinds.map((key) => [`media/${key}`, `media/${key} 2`])));
+  });
+
   it('reads nothing when nothing moved, and no rename in a change the composer made itself', () => {
     const written = { proofPng: 'proofs/Depot.png', mediaPaths: ['media/a.png', 'media/b.png'] };
     expect(movedNames(written, structuredClone(written)).size).toBe(0);

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   BACKGROUNDS, MAP_HEIGHT, MAP_MAX_BYTES, MAP_WIDTH, MIN_SPREAD, MOST_SCENES, PREVIEW_HEIGHT, PREVIEW_WIDTH,
-  buildRecapMap, creditLines, drawRecapMap, inCountry, mapKind, mapOptions, recapCredit, recapFit, recapMapPreview, recapPlaces,
+  buildRecapMap, creditLines, drawRecapMap, inCountry, mapKind, mapOptions, recapCredit, recapFit, recapKey, recapMapPreview, recapPlaces,
   recapTowns, scaleCorner, scenesFit, signBoxes, signing, townsBox,
 } from './recapMap.js';
 import { SIG_MARGIN, SIG_TEXT_SIZE } from './composer.js';
@@ -83,6 +83,33 @@ describe('what these places can show', () => {
     expect(mapKind(many, { scenes: true })).toBe('map');
     expect(mapKind(recapPlaces([SLIDES[0], again]), {})).toBeNull();
     expect(mapKind(recapPlaces([SLIDES[0], again]), { scenes: true })).toBe('scenes');
+  });
+});
+
+describe('what a map is made of', () => {
+  const key = (options = {}, slides = SLIDES) => recapKey(recapPlaces(slides), options);
+  const changed = (extra, row = {}) => [{ ...SLIDES[0], ...extra, row: { ...SLIDES[0].row, ...row } }, ...SLIDES.slice(1)];
+
+  it('stays the same for the same places and choices, however the draft says them', () => {
+    expect(key()).toBe(key({ background: 'satellite', line: false }, structuredClone(SLIDES)));
+    expect(key()).toMatch(/^[0-9a-z]+$/);
+  });
+
+  it('is another once a choice, a place\'s number, time or point changes, or a place comes or goes', () => {
+    const keys = [
+      key(), key({ line: true }), key({ background: 'map' }),
+      key({}, changed({ moments: [{ start: 18, end: 49 }] })),
+      key({}, changed({}, { points: [{ lat: 16.05, lon: 44.10001 }] })),
+      key({}, [SLIDES[1], SLIDES[0], SLIDES[2]]), key({}, SLIDES.slice(0, 2)), key({}, [...SLIDES, slide('pier', 16, 44)]),
+    ];
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it('is another, with the scenes, once a picture or what its proof hides changes, and not without them', () => {
+    const blurred = changed({}, { footage_hides: { size: [100, 100], boxes: [{ kind: 'blur', x: 1, y: 1, w: 9, h: 9 }] }, footage_held: true });
+    const other = changed({}, { footage: 'frames/other.jpg' });
+    expect(new Set([key({ scenes: true }), key({ scenes: true }, blurred), key({ scenes: true }, other)]).size).toBe(3);
+    expect(new Set([key(), key({}, blurred), key({}, other)]).size).toBe(1);
   });
 });
 

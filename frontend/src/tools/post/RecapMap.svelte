@@ -73,6 +73,8 @@
   const shows = $derived((recap === 'map' && mapKind(places, wanted)) || 'sheet');
   const onMap = $derived(shows !== 'sheet');
   const noMap = $derived(slides !== null && !onMap && !fit.ok);
+  /** The places the animation shows still, their proofs hiding something of their footage. */
+  const still = $derived(shows === 'scenes' && animated ? places.filter((one) => one.held && one.moment).map((one) => one.number) : []);
 
   const kinds = $derived([
     {
@@ -171,7 +173,7 @@
       {#if film}
         <!-- svelte-ignore a11y_media_has_caption -->
         <video src={film} poster={shown?.url} controls loop muted playsinline preload="none" data-testid="recap-film"
-          title="The animated map as it goes out; it has no sound"></video>
+          title="The animated map as it goes out, with no sound"></video>
       {:else}
         {#if shown}<img src={shown.url} alt="The recap map, small" />{/if}
         {#if !live}
@@ -201,12 +203,16 @@
       </label>
       {#if animated && filming}
         <span class="rm-film" role="status" data-testid="recap-filming">{filming.said}{filming.share > 0 && filming.share < 1 ? ` ${Math.round(filming.share * 100)}%` : ''}</span>
-        <button type="button" class="btn btn-ghost btn-sm" title="Stop making the video; nothing is posted or kept" onclick={() => onstop?.()}>Stop</button>
+        <button type="button" class="btn btn-ghost btn-sm" title="Stop making the video, with nothing posted or kept" onclick={() => onstop?.()}>Stop</button>
       {:else if animated && !film}
-        <button type="button" class="btn btn-ghost btn-sm" title="Make the video now to see it; else it is made when the thread goes"
+        <button type="button" class="btn btn-ghost btn-sm" title="Make the video now, before the thread goes"
           onclick={() => onmake?.()}>{refused ? 'Try again' : 'Make it now'}</button>
       {/if}
     </div>
+    {#if still.length}
+      <p class="rm-note" data-testid="recap-still">{still.length === 1 ? `Place ${still[0]} stays` : `Places ${still.slice(0, -1).join(', ')} and ${still.at(-1)} stay`}
+        still, as {still.length === 1 ? 'its proof hides or crops' : 'their proofs hide or crop'} part of the footage.</p>
+    {/if}
     {#if refused}
       <p class="rm-note" data-testid="recap-refused">Not animated: {refused.replace(/\.$/, '')}. The recap carries the picture.</p>
     {/if}

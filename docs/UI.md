@@ -6948,7 +6948,7 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
   its towns, outlines and pictures are the app's and the case's own, so they show
   before. The preview is what goes out, and there is no button to make the map: it is drawn whole and filed in Media as
   made from the video (`POST /cases/{id}/scenes/map`, *convoy recap map.jpg*) when the
-  thread needs its picture and no map made matches its choices, on **Publish** (before
+  thread needs its picture and no map made is of its places and choices, on **Publish** (before
   the hand-off to the extension), the recap's **Copy**, **Copy all** and the recap's
   **Download**. Until then the recap shows *Recap map* with Download, then *Making the
   map…*, and the action goes on with the map on the recap. The words of a Copy are
@@ -6957,10 +6957,16 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
   press when the browser no longer lets the page open a tab. A map that cannot be drawn
   whole (a tile that did not load leaves a hole) stops the action with one sentence
   (*The recap map could not be made, so X was not opened.*) and **Copy report**:
-  nothing is opened or handed over without it. A choice changed files nothing: the
-  recap waits for a map made for it, and gets the one made before back when the choice
-  is undone; the same choices made again are one file. A draft keeps the `map` only
-  while it is the one its choices draw. A thread saved before the map opens on its
+  nothing is opened or handed over without it, and the proofs sheet is waited for and
+  said the same way. A recap whose picture was taken off goes with a line saying so. A
+  choice changed files nothing: the recap waits for a map made for it, and gets the one
+  made before back when the choice is undone; changed while a press waits, what stands
+  is what is made. **The places are read again** when Post is come back to and at each of
+  these presses: one timed, moved, blurred or added since is in the words and on a new
+  map. What a map was made of is kept with it as a key (`recapKey`: the choices, each
+  place's number, time, point and country, its picture with the scenes, and the drawing's
+  version), so a draft whose map has another key, or none, makes it again at the press,
+  the old file staying in Media. A thread saved before the map opens on its
   sheet. **An animated map** is made on the same presses, or on its own **Make it now** to
   be seen first, and then plays in the preview's place. While it is made the line says
   what it is drawing and how far it is, with **Stop**, heard at the next tile or frame,
@@ -6976,8 +6982,9 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
   to make one); **Post the whole video** goes back. Nothing is cut or re-encoded there.
   The draft keeps `kind: 'video'`, `video`, `title`, `order`, the texts beside `body`
   (`posts`), `first`, and the `sheet`, `clip` or `link` it uses, `recap: 'map'` with its
-  `mapOptions` (`background`, `scenes`, `line`, `signature`, `mark`) and the `map` made
-  for them, `animated` when it is and the `animation` made, each post its `key` (`video`,
+  `mapOptions` (`background`, `scenes`, `line`, `signature`, `mark`) and the `map` last
+  made with its `mapKey`, `animated` when it is and the `animation` with its
+  `animationKey`, each post its `key` (`video`,
   `place:<proof>`) and `edited`. It saves itself, opens, is marked posted, deleted with
   Undo and handed to the extension, its files on each post, like any thread. It goes out with Publish only: Reply under the source is a geolocation's.
 - **The extension window** says once, on arriving in Post without the capture
