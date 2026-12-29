@@ -1434,7 +1434,9 @@ def give_back(case: Case, proof: dict[str, Any], leaving: set[str]) -> list[str]
     proof's title. A moment a scene of the work already holds is not given twice. A
     proof that took a scene up, or already gave one back, adds nothing:
     that scene is still in a work, and shows again on its own once no proof in the case
-    cites it. Nor does a proof on no video, or one whose video leaves with it.
+    cites it. Nor does a proof on no video, or one whose video leaves with it, nor a draft
+    nobody checked that states no scene: the To-do never counted it (`unplaced_proofs`),
+    so giving one back would ask for a scene nobody marked.
 
     The ids added are written on the proof (``scene.gave``) before its file moves to
     the Trash. Restored, it cites them again, which hides them as a taken draft is
@@ -1455,6 +1457,8 @@ def give_back(case: Case, proof: dict[str, Any], leaving: set[str]) -> list[str]
         if video is None or holder is None or holder["id"] in leaving:
             return []
         stated = stated_scene(spec)
+        if stated is None and satellite_engine.spec_points(spec) and not states_place(spec):
+            return []
         cited = cited_drafts(stated)
         if cited & inspectwork.scene_ids(case):
             return []
