@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { shownPicture } from './hidden.js';
+import { blurWork } from '../proofBlur.js';
+import { blurRadiusFor } from '../proofSurface.js';
+import { HARDER, shownPicture } from './hidden.js';
 import { recorder } from './plan.fixture.js';
 
 /** A scene's footage with what its proof hides of it hidden: all of it, or no picture at all. */
@@ -30,6 +32,16 @@ describe('footage as its proof shows it', () => {
     expect(clip[2] + clip[0]).toBeGreaterThanOrEqual(120);
     expect(calls.findIndex((one) => one.op === 'clip')).toBeLessThan(calls.lastIndexOf(pictures[1]));
     expect(calls.some((one) => one.op === 'translate' && one.args.join() === '600,400')).toBe(true);
+  });
+
+  it('blurs at least twice as hard as Geo Proof, which leaves a plate boxed tight to be guessed', () => {
+    const { made, blur } = draw(hides({ boxes: [PLATE] }));
+    const radius = Math.round(blurRadiusFor(PLATE) * HARDER);
+    expect(radius).toBeGreaterThanOrEqual(2 * blurRadiusFor(PLATE));
+    // the patch reads the box and the blur's own reach round it, on a copy shrunk to its strength
+    const work = blurWork(PLATE.w + 2 * radius, PLATE.h + 2 * radius, radius);
+    expect(made.map((one) => [one.width, one.height])).toContainEqual([work.w, work.h]);
+    expect(blur.mock.calls[0][1]).toBe(work.radius);
   });
 
   it('has its covers solid, in their colour, over every blur', () => {
