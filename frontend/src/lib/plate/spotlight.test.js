@@ -11,25 +11,33 @@ const holds = (rings, [x, y]) => rings.some((ring) => {
   }
   return hit;
 });
-const SEVASTOPOL = [33.52, 44.6];
+const SEVASTOPOL = [33.6, 44.6];
+const GOLAN = [35.75, 33.0];
 
 describe('one country lit on a map', () => {
   it('names the country under a point, and none at sea or in a disputed area', () => {
     expect(countryAt(world, 30.52, 50.45)).toBe('Ukraine');
     expect(countryAt(world, 2.35, 48.86)).toBe('France');
-    expect(countryAt(world, ...SEVASTOPOL)).toBe('');
+    expect(countryAt(world, ...SEVASTOPOL)).toBe('Ukraine');
+    expect(countryAt(world, ...GOLAN)).toBe('');
     expect(countryAt(world, -30, 30)).toBe('');
     expect(countryNames(world)).toContain('Ukraine');
     expect(countryNames(world)).toEqual([...countryNames(world)].sort((a, b) => a.localeCompare(b)));
   });
 
-  it('leaves Crimea half lit whether Ukraine or Russia is lit: neither in nor out', () => {
-    for (const name of ['Ukraine', 'Russia']) {
-      const shape = spotlightShape(world, name);
-      expect(holds(shape.half, SEVASTOPOL)).toBe(true);
+  it('lights Crimea and the Donbas with Ukraine, whole, and never with Russia', () => {
+    const ukraine = spotlightShape(world, 'Ukraine');
+    expect(ukraine.half).toEqual([]);
+    for (const spot of [SEVASTOPOL, [37.8, 48.0], [39.31, 48.57]]) {
+      expect(holds(ukraine.lit, spot)).toBe(true);
+      expect(holds(spotlightShape(world, 'Russia').lit, spot)).toBe(false);
     }
-    // beside Ukraine's outline, it is taken out of the shade with it
-    expect(holds(spotlightShape(world, 'Ukraine').lit, SEVASTOPOL)).toBe(true);
+  });
+
+  it('leaves the Golan half lit whether Israel or Syria is lit: neither in nor out', () => {
+    for (const name of ['Israel', 'Syria']) {
+      expect(holds(spotlightShape(world, name).half, GOLAN), name).toBe(true);
+    }
     // a country far from any disputed area has none half lit
     expect(spotlightShape(world, 'Portugal').half).toEqual([]);
     expect(spotlightShape(world, 'Atlantis')).toBeNull();

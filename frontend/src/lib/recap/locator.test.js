@@ -18,7 +18,7 @@ describe('the country', () => {
   });
 
   it('is not said for a disputed area nor at sea', () => {
-    const disputed = countryOf(world, { lon: 34.2, lat: 45.2 });
+    const disputed = countryOf(world, { lon: 74.8, lat: 34.08 }); // Srinagar
     expect(disputed.area).toBeTruthy();
     expect(disputed.name).toBeNull();
     expect(countryOf(world, { lon: -30, lat: 0 })).toEqual({ name: null, area: null });
@@ -26,6 +26,17 @@ describe('the country', () => {
 });
 
 describe('the view', () => {
+  it('takes Ukraine whole, Crimea and the Donbas in its colour', () => {
+    for (const [lat, lon] of [[44.95, 34.1], [44.6, 33.53], [48, 37.8], [48.57, 39.31], [50.45, 30.52]]) {
+      const ukraine = region(lat, lon);
+      expect(ukraine.names).toEqual(['Ukraine']);
+      expect(ukraine.homes.map((home) => home.n)).toEqual(['Ukraine']);
+      // its south coast stands inside, wherever the spot is
+      const [, y] = locate(ukraine, { x: 0, y: 0, w: 236, h: 188 }, [34.0, 44.4]);
+      expect(y).toBeLessThan(188);
+    }
+  });
+
   it('frames the country whole, its spot inside', () => {
     const yemen = region(15.9, 45.17);
     expect(yemen.names).toEqual(['Yemen']);

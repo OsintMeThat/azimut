@@ -6888,7 +6888,8 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
   - **Where it is.** A locator in a free corner: the country among its neighbours from
     Map plate's bundled outlines (`lib/plate/world.json`), its name, and the spot, or the
     map's own outline when that is large enough to draw. Round islands it widens until
-    some land shows, and a disputed area is drawn in no country's colour. The country is
+    some land shows. Countries are drawn as the globe inset draws them: Ukraine whole with
+    Crimea and the Donbas, an area whose status is open in no country's colour. The country is
     the one the case holds for the place, else the nearest town's. On satellite, up to
     five towns are named; a map that holds none points at the nearest one past its edge,
     with how far it is from the places (*Al Hazm 49 km*, up to 150 km, or 75 km when a
@@ -8270,10 +8271,14 @@ the map then draws in their place; Undo puts them back on the plate.
 An inset's **Drawn as a globe** draws it as a small globe turned to its map's middle,
 from Natural Earth's countries (public domain, shipped with the app): the sea, the
 land, the country the map looks at in the accent, a ring and a dot where it looks.
-Natural Earth draws a country as it is held, so the areas one country holds and
-another claims (Crimea, the Donbas, Abkhazia and the others it lists) are drawn
-apart, dotted round: none takes the colour of the country holding it, and a map
-looking at one picks out the area itself. It covers its disc only: the corners of
+Each country is drawn whole within the borders the United Nations recognises,
+whoever holds the ground: Crimea and the Donbas in Ukraine, Abkhazia and South
+Ossetia in Georgia, Transnistria in Moldova, the north of Cyprus in Cyprus,
+Somaliland in Somalia, Nagorno-Karabakh in Azerbaijan. What the United Nations
+leaves open (Kashmir, Western Sahara, the Golan, the Kurils and a few others) is
+drawn apart, dotted round, in no country's colour, and a map looking at one picks
+out the area itself. The same outlines draw **Country focus**, the recap picture's
+locator and the site's map. It covers its disc only: the corners of
 its box show the map under it, and what is drawn on that map runs on under them. It
 has no zoom and no frame of its own, its rim being one, and it does not count among
 the plate's eight maps.

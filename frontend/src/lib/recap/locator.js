@@ -5,7 +5,8 @@
  * (`lib/plate/globe2d.js`) but close enough for the country to fill the box, so no tile
  * and no network are needed and no country is cut by the 180th meridian.
  *
- * A disputed area is drawn apart, in no country's colour, as on that globe.
+ * A country is whole within the borders the United Nations recognises, and an area whose
+ * status is open is drawn apart, in no country's colour, as on that globe.
  */
 import { areaAt, orthographic, ringsOf } from '../plate/globe2d.js';
 
