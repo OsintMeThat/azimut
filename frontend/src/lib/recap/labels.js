@@ -2,7 +2,8 @@
  * Where the recap map's labels go. Each label belongs to an anchor, the box of a dot or
  * of a group's outline, and stands beside it, or further off on a leader when its
  * neighbours leave no room. No label covers another, a dot, or anything already laid on
- * the page, as long as there is room for it anywhere near.
+ * the page, as long as there is room for it anywhere near, and none ends nearer to another
+ * place's dot than to its own while a nearer spot is free.
  *
  * Every label tries the same places round its anchor, near ones first, and takes the
  * cheapest given where the others stand; a few rounds of it settle. Pure and
@@ -17,6 +18,10 @@ const AWAY_TURNS = Array.from({ length: 16 }, (_, i) => i * 22.5);
 
 const HARD = 1e6; // covering something, or off the page
 const CROSS = 3e4; // a leader over another leader, a dot or a label
+const LINE = 60; // over a line drawn on the map
+// nearer to another place's dot than to its own: more than a spot over three lines
+// costs, so a label only strays there when every nearer spot is taken
+const STRAY = 200;
 
 const CLEAR = 5; // round a dot
 const APART = 7; // between two labels
@@ -54,6 +59,9 @@ function away({ anchor, w, h }, distance, degrees) {
   return { box, cost: 40 + distance * 1.2, flip: dx < -0.3, leader: [[cx, cy], nearest(box, [cx, cy])] };
 }
 
+/** How far apart two boxes stand, 0 when they touch. */
+const gap = (a, b) => Math.hypot(Math.max(0, a.x - b.x - b.w, b.x - a.x - a.w), Math.max(0, a.y - b.y - b.h, b.y - a.y - a.h));
+
 /** Every place a label tries, near ones first: `{ box, cost, flip, leader }`. */
 const candidates = (item, bounds) => [...beside(item), ...STEPS.flatMap((step) => AWAY_TURNS.map((turn) => away(item, step, turn)))]
   .filter(({ box }) => box.x >= bounds.x && box.y >= bounds.y && box.x + box.w <= bounds.x + bounds.w && box.y + box.h <= bounds.y + bounds.h);
@@ -72,13 +80,17 @@ const candidates = (item, bounds) => [...beside(item), ...STEPS.flatMap((step) =
 export function placeLabels(items, { bounds, dots = [], taken = [], lines = [] }) {
   const tries = items.map((item) => candidates(item, bounds).map((one) => {
     let cost = one.cost;
+    const own = gap(one.box, item.anchor);
+    let stray = 0;
     for (const box of taken) if (overlaps(one.box, box, APART)) cost += HARD;
     for (const dot of dots) {
+      if (dot.id !== item.id) stray = Math.max(stray, own - gap(one.box, dot.box));
       if (overlaps(one.box, dot.box, dot.id === item.id ? 0 : CLEAR)) cost += HARD;
       else if (one.leader && dot.id !== item.id && through(...one.leader, grown(dot.box, 3))) cost += CROSS;
     }
+    if (stray > 0) cost += STRAY + stray;
     if (one.leader) for (const box of taken) if (through(...one.leader, box)) cost += CROSS;
-    for (const [a, b] of lines) if (through(a, b, one.box)) cost += 60;
+    for (const [a, b] of lines) if (through(a, b, one.box)) cost += LINE;
     return { ...one, cost };
   }));
   const chosen = tries.map((list) => list.reduce((best, one) => (!best || one.cost < best.cost ? one : best), null));

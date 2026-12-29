@@ -41,6 +41,19 @@ describe('a label', () => {
     });
   });
 
+  it('never ends beside another place\'s dot while a spot nearer its own is free', () => {
+    // twelve places along a road, its line drawn, the mark in the corner over the last two
+    const road = [[130, 764], [277, 650], [354, 577], [503, 553], [649, 551], [726, 526], [875, 452], [1021, 337], [1098, 224], [1248, 151], [1393, 128], [1470, 126]];
+    const items = road.map(([x, y], i) => ({ ...item(`p${i + 1}`, x, y), w: i > 8 ? 201 : 187 }));
+    const { labels, clear } = lay(items, {
+      bounds: { x: 14, y: 14, w: 1572, h: 872 }, lines: road.slice(1).map((to, i) => [road[i], to]), taken: [{ x: 1498, y: 20, w: 82, h: 28 }],
+    });
+    expect(clear).toBe(true);
+    const away = (box, [x, y]) => Math.hypot(Math.max(0, box.x - x, x - box.x - box.w), Math.max(0, box.y - y, y - box.y - box.h));
+    const strays = labels.flatMap((one, i) => road.flatMap((other, j) => (i !== j && away(one.box, other) <= away(one.box, road[i]) ? [`${one.id} by p${j + 1}`] : [])));
+    expect(strays).toEqual([]);
+  });
+
   it('says so when there is no room at all, and is left out where nothing fits the bounds', () => {
     expect(lay([item('a', 400, 400)], { taken: [BOUNDS] }).clear).toBe(false);
     const tight = placeLabels([item('a', 30, 30)], { bounds: { x: 0, y: 0, w: 60, h: 60 } });

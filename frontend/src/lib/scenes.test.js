@@ -18,6 +18,7 @@ describe('a scene\'s time', () => {
   it('writes a stretch as minutes and seconds, the way a player counts them', () => {
     expect(spanLabel(130, 158.4)).toBe('2:10–2:38');
     expect(spanLabel(0, 59.96)).toBe('0:00–0:59');
+    expect(spanLabel(119, 125)).toBe('1:59–2:05');
     expect(shortClock(3725.2)).toBe('1:02:05');
   });
 
