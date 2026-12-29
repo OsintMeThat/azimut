@@ -58,15 +58,23 @@ function unwrapped(points) {
 
 const wrapped = (lon) => ((((lon + 180) % 360) + 360) % 360) - 180;
 
+/** The box places take at zoom 0, worked out once for a list framed in many ways. */
+const extents = new WeakMap();
+function extentOf(points) {
+  if (!extents.has(points)) {
+    const world = unwrapped(points);
+    const [xs, ys] = [world.map(([x]) => x), world.map(([, y]) => y)];
+    extents.set(points, [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]);
+  }
+  return extents.get(points);
+}
+
 /**
  * The view that frames `points` inside `room`, the margins `{ left, top, right, bottom }`
  * of a frame, no closer than `maxZoom`.
  */
 export function fitView(points, frame, room, maxZoom) {
-  const world = unwrapped(points);
-  const xs = world.map(([x]) => x);
-  const ys = world.map(([, y]) => y);
-  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const [x0, x1, y0, y1] = extentOf(points);
   const w = Math.max(1, frame.width - room.left - room.right);
   const h = Math.max(1, frame.height - room.top - room.bottom);
   const zoom = Math.min(maxZoom, Math.log2(Math.min(w / Math.max(x1 - x0, 1e-12), h / Math.max(y1 - y0, 1e-12))));
@@ -386,11 +394,11 @@ export function mapPlan(all, {
   const locatorSlots = world ? slots(LOCATOR.w, LOCATOR.h, held) : [];
   const corner = ({ across, down }) => (across === 'centre' || down === 'centre' ? 60 : 0) + (down === 'top' ? 0 : 14) + (across === 'left' ? 0 : 10);
 
+  const standing = (view) => places.map((one) => at(view, one));
   // a place's own room: its dot, and enough beside it for a label to start
-  const keep = (view) => places.map((one) => grown(dotBox(at(view, one)), 16));
-  const costOf = (view, insets) => {
+  const costOf = (view, spots, insets) => {
     let cost = (base.zoom - view.zoom) * 900;
-    const dots = keep(view);
+    const dots = spots.map((spot) => grown(dotBox(spot), 16));
     for (const inset of insets) {
       for (const dot of dots) if (overlaps(dot, inset)) cost += 2e4 + shared(dot, inset);
     }
@@ -398,8 +406,9 @@ export function mapPlan(all, {
     return cost;
   };
 
-  /** What the loupes cost where they stand: far from their spot, over it, or their links over a place. */
-  const loupeCost = (view, laid) => {
+  /** What the loupes cost where they stand: far from their spot, over it, or their links over a place, `placed`. */
+  const loupeCost = (view, placed, laid) => {
+    const dots = placed.map((spot) => dotBox(spot));
     const spots = laid.map((one) => spotOf(view, one));
     const links = laid.map((one, i) => loupeLinks(spots[i], one.box));
     let cost = 0;
@@ -408,7 +417,7 @@ export function mapPlan(all, {
       cost += Math.hypot(a[0] - b[0], a[1] - b[1]) * 0.22;
       for (const other of laid) if (overlaps(spots[i], other.box, 44)) cost += 2e4;
       for (const [from, to] of links[i]) {
-        for (const place of places) if (!one.group.includes(place) && through(from, to, dotBox(at(view, place)))) cost += 700;
+        dots.forEach((dot, index) => { if (through(from, to, dot) && !one.group.includes(places[index])) cost += 700; });
         if (links.some((other, j) => j !== i && other.some(([c, d]) => crosses(from, to, c, d)))) cost += 700;
       }
     });
@@ -426,8 +435,9 @@ export function mapPlan(all, {
       const room = roomWith(ROOM, ...pick.map((one) => one.cut));
       if (PAGE.width - room.left - room.right < 260 || PAGE.height - room.top - room.bottom < 170) continue;
       const view = fitView(places, PAGE, room, deepest);
+      const spots = standing(view);
       const laid = loupes.map((one, i) => ({ ...one, box: boxes[i] }));
-      const cost = costOf(view, boxes) + loupeCost(view, laid).cost;
+      const cost = costOf(view, spots, boxes) + loupeCost(view, spots, laid).cost;
       best.push({ cost, view, room, loupes: laid });
     }
     best = best.sort((a, b) => a.cost - b.cost).slice(0, 8);
@@ -440,8 +450,9 @@ export function mapPlan(all, {
       const room = roomWith(plan.room, cut);
       if (PAGE.width - room.left - room.right < 260 || PAGE.height - room.top - room.bottom < 170) return null;
       const view = fitView(places, PAGE, room, deepest);
-      const tied = loupeCost(view, plan.loupes);
-      let cost = costOf(view, [...boxes, slot.box]) + corner(slot) + tied.cost;
+      const spots = standing(view);
+      const tied = loupeCost(view, spots, plan.loupes);
+      let cost = costOf(view, spots, [...boxes, slot.box]) + corner(slot) + tied.cost;
       tied.spots.forEach((spot) => { if (overlaps(spot, slot.box, 20)) cost += 2e4; });
       for (const [from, to] of tied.links.flat()) if (through(from, to, slot.box)) cost += 3e3;
       return { ...plan, cost, view, room, locatorBox: slot.box };

@@ -18,8 +18,12 @@ const STEPS = [30, 48, 70, 96, 126, 160, 200, 250, 310];
 const AWAY_TURNS = Array.from({ length: 16 }, (_, i) => i * 22.5);
 /** Past this many labels, half the turns and a few rounds: a crowd is laid out as fast as a few. */
 export const CROWD = 40;
-const HALF_TURNS = AWAY_TURNS.filter((_, i) => i % 2 === 0);
-const [ROUNDS, CROWD_ROUNDS] = [12, 3];
+/** Past this many the page has no room for them all: half the steps too, and two rounds. */
+const FULL = 100;
+const half = (list) => list.filter((_, i) => i % 2 === 0);
+const ALL = { steps: STEPS, turns: AWAY_TURNS, rounds: 12 };
+const FEWER = { steps: STEPS, turns: half(AWAY_TURNS), rounds: 3 };
+const FEWEST = { steps: half(STEPS), turns: half(AWAY_TURNS), rounds: 2 };
 
 const HARD = 1e6; // covering something, or off the page
 const CROSS = 3e4; // a leader over another leader, a dot or a label
@@ -71,7 +75,7 @@ const gap = (a, b) => Math.hypot(Math.max(0, a.x - b.x - b.w, b.x - a.x - a.w), 
 const reachOf = (box, [x, y]) => Math.hypot(Math.max(x - box.x, box.x + box.w - x), Math.max(y - box.y, box.y + box.h - y));
 
 /** Every place a label tries, near ones first: `{ box, cost, flip, leader, reach }`. */
-const candidates = (item, bounds, turns) => [...beside(item), ...STEPS.flatMap((step) => turns.map((turn) => away(item, step, turn)))]
+const candidates = (item, bounds, { steps, turns }) => [...beside(item), ...steps.flatMap((step) => turns.map((turn) => away(item, step, turn)))]
   .filter(({ box }) => box.x >= bounds.x && box.y >= bounds.y && box.x + box.w <= bounds.x + bounds.w && box.y + box.h <= bounds.y + bounds.h)
   .map((one) => ({ ...one, reach: reachOf(one.box, middle(item.anchor)), least: one.cost }))
   .sort((a, b) => a.cost - b.cost);
@@ -88,8 +92,8 @@ const candidates = (item, bounds, turns) => [...beside(item), ...STEPS.flatMap((
  * null, and `clear` false when one had to cover something.
  */
 export function placeLabels(items, { bounds, dots = [], taken = [], lines = [] }) {
-  const crowded = items.length > CROWD;
-  const tries = items.map((item) => candidates(item, bounds, crowded ? HALF_TURNS : AWAY_TURNS));
+  const effort = items.length > FULL ? FEWEST : items.length > CROWD ? FEWER : ALL;
+  const tries = items.map((item) => candidates(item, bounds, effort));
   const middles = items.map((item) => middle(item.anchor));
   const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   // each label's marks, the nearest first, so a place looks no farther than it reaches
@@ -146,7 +150,7 @@ export function placeLabels(items, { bounds, dots = [], taken = [], lines = [] }
   // how many moves there were when each label last chose: with none since, it would choose the same
   const seen = items.map(() => -1);
   let moves = 0;
-  for (let round = 0; round < (crowded ? CROWD_ROUNDS : ROUNDS); round += 1) {
+  for (let round = 0; round < effort.rounds; round += 1) {
     const before = moves;
     // what is known by now of each place's cost puts the hopeless ones last
     if (round < 3) {

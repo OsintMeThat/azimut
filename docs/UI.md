@@ -6877,7 +6877,7 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
     time first. No label covers another, a dot, the scale, the credit or the signature:
     one with no room beside its dot stands off on a thin leader (`recap/labels.js`), and
     where a crowd leaves no room for times, and always past 40 places, the numbers stand
-    alone. Any number of places is laid out in a third of a second or less.
+    alone: 150 places are laid out in about a third of a second.
   - **The loupe.** Places less than 56 pixels apart are a group: the map outlines their
     spot with their numbers, and a loupe in a free corner shows them apart on its own
     closer ground, with its own scale, tied to the outline by two lines. Any place its
