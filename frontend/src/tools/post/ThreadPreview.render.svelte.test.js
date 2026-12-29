@@ -40,7 +40,7 @@ let props;
 function show(given = {}) {
   target = document.createElement('div');
   document.body.append(target);
-  const held = $state({ open: true, posts: THREAD, target: 'x', caseId: 'case-1', media: MEDIA, proofs: PROOFS, recap: null, reply: null, dropped: 0, ...given });
+  const held = $state({ open: true, posts: THREAD, target: 'x', caseId: 'case-1', media: MEDIA, proofs: PROOFS, recap: '', reply: null, dropped: 0, ...given });
   props = held;
   app = mount(ThreadPreview, {
     target,
@@ -246,18 +246,25 @@ describe('the same posts, on Bluesky', () => {
 });
 
 describe('a recap map still to make', () => {
-  it('shows the column’s small preview on the first post, and says when it is made', () => {
-    show({ posts: [{ text: '1. [0:15] - 16.018740, 45.528599', files: [] }], recap: 'blob:recap-preview' });
+  it('shows the column’s small preview on its post, and says when it is made', () => {
+    show({ posts: [{ text: '1. [0:15] - 16.018740, 45.528599', files: [], later: 'map' }], recap: 'blob:recap-preview' });
     const later = media(posts()[0]).querySelector('.tp-pic.later');
     expect(later.querySelector('img').getAttribute('src')).toBe('blob:recap-preview');
     expect(posts()[0].querySelector('.tp-later').textContent).toBe('The map is made when you publish.');
   });
 
   it('holds its place on a plain ground while the preview is drawn', () => {
-    show({ posts: [{ text: 'Recap', files: [] }], recap: '' });
+    show({ posts: [{ text: 'Recap', files: [], later: 'map' }], recap: '' });
     const later = media(posts()[0]).querySelector('.tp-pic.later');
     expect(later.querySelector('img')).toBeNull();
     expect(later.querySelector('.tp-ground')).not.toBeNull();
+  });
+
+  it('holds the place of a proofs sheet to make again, wherever the recap stands, never on the map', () => {
+    show({ posts: [{ text: 'The video', files: [] }, { text: 'Recap', files: [], later: 'sheet' }], recap: 'blob:recap-preview' });
+    expect(posts()[0].querySelector('.tp-pic')).toBeNull();
+    expect(posts()[1].querySelector('.tp-pic.later img')).toBeNull();
+    expect(posts()[1].querySelector('.tp-later').textContent).toBe('The proofs sheet is made when you publish.');
   });
 });
 

@@ -17,6 +17,7 @@
  * Nothing is drawn for a whole-video proof's time: no passage, no timecode.
  */
 import { fileUrl } from './fileUrl.js';
+import { postFingerprint } from './post.js';
 import { shortTimecode, timecode } from './videoThread.js';
 
 export const SHEET_MAX = 48;
@@ -53,6 +54,21 @@ export function sheetTiles(slides) {
     png: slide.png ?? null,
   }));
   return { tiles, more: Math.max(0, all.length - SHEET_MAX) };
+}
+
+/** Raised with a change to what a sheet draws, so one made before it is made again. */
+export const SHEET_DRAWING = 1;
+
+/**
+ * What a sheet of these slides is made of, as a short key kept beside its file: each tile's
+ * time and picture in their order, and the drawing itself. A picture is known by its
+ * thumbnail, named after its content (`engine/thumbnails.py`), so a proof blurred since is
+ * another one under the same name, and a proof renamed is the same. A sheet kept with
+ * another key, or none, is of something else and is made again.
+ */
+export function sheetKey(slides) {
+  const { tiles } = sheetTiles(slides);
+  return postFingerprint(JSON.stringify([SHEET_DRAWING, tiles.map((tile, i) => [tile.time, slides[i].row?.thumb ?? tile.png])]));
 }
 
 /**

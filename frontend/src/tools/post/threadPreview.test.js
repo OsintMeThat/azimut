@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { postCharacterCount } from '../../lib/post.js';
 import { bidiSafe } from '../../lib/bidi.js';
 import {
-  avatarLogoBox, DEFAULT_RATIO, gridFrame, postPictures, previewAuthor, previewText, replyHandle, singleFrame, textParts, threadWords,
+  avatarLogoBox, DEFAULT_RATIO, gridFrame, postPictures, previewAuthor, previewText, previewThread, replyHandle, singleFrame, textParts, threadWords,
   xDisplayUrl,
 } from './threadPreview.js';
 
@@ -25,6 +25,31 @@ const POST = [
   '',
   `Source: ${SOURCE}`,
 ].join('\n');
+
+describe('the posts, a recap picture still to make', () => {
+  const posts = [
+    { key: 'video', text: 'The video', files: ['media/convoy.mp4'] },
+    { key: 'recap', text: '1. [0:15]', files: ['media/old sheet.jpg', 'media/mine.jpg'] },
+    { key: 'place:gate', text: '', files: [] },
+  ];
+
+  it('are the ones handed over, the recap saying what it waits for in place of the file made before', () => {
+    expect(previewThread(posts)).toEqual({ dropped: 0, posts: [
+      { text: 'The video', files: ['media/convoy.mp4'] }, { text: '1. [0:15]', files: ['media/old sheet.jpg', 'media/mine.jpg'] },
+    ] });
+    expect(previewThread(posts, { key: 'recap', kind: 'sheet', made: ['media/old sheet.jpg'] }).posts).toEqual([
+      { text: 'The video', files: ['media/convoy.mp4'] }, { text: '1. [0:15]', files: ['media/mine.jpg'], later: 'sheet' },
+    ]);
+  });
+
+  it('keep a recap with no words yet, and stay as they are when no post waits', () => {
+    const empty = [{ key: 'recap', text: '', files: [] }, posts[0]];
+    expect(previewThread(empty, { key: 'recap', kind: 'map', made: [] }).posts).toEqual([
+      { text: '', files: [], later: 'map' }, { text: 'The video', files: ['media/convoy.mp4'] },
+    ]);
+    expect(previewThread(posts, { key: 'all', kind: 'sheet', made: [] })).toEqual(previewThread(posts));
+  });
+});
 
 const shown = (parts) => parts.map((part) => part.text).join('');
 const kinds = (parts) => parts.filter((part) => part.kind !== 'text').map((part) => [part.kind, part.text]);

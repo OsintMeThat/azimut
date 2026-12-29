@@ -60,6 +60,8 @@ async function threadRoutes(page) {
   const maps = [];
   const tiles = [];
   const frames = [];
+  // the places as the case holds them, for a test to change
+  const scenes = structuredClone(SCENES);
   await page.route('**/api/tiles/**', (route) => {
     tiles.push(new URL(route.request().url()).pathname);
     return route.fulfill({ contentType: 'image/png', body: TILE });
@@ -90,7 +92,7 @@ async function threadRoutes(page) {
   });
   await page.route((url) => url.pathname === `/api/cases/${CASE_ID}/scenes`, (route) => {
     const video = new URL(route.request().url()).searchParams.get('video');
-    return route.fulfill({ json: SCENES[video] ?? { video, scenes: [] } });
+    return route.fulfill({ json: scenes[video] ?? { video, scenes: [] } });
   });
   await page.route((url) => url.pathname === `/api/cases/${CASE_ID}/inspect/probe`, (route) => route.fulfill({ json: { kind: 'video', duration: 95 } }));
   await page.route(`**/api/cases/${CASE_ID}/scenes/sheet`, async (route) => {
@@ -98,7 +100,7 @@ async function threadRoutes(page) {
     sheets.push({ size: body?.length ?? 0, jpeg: body?.includes(Buffer.from([0xff, 0xd8, 0xff])) ?? false });
     return route.fulfill({ json: { path: SHEET } });
   });
-  return Object.assign(sheets, { maps, tiles, frames });
+  return Object.assign(sheets, { maps, tiles, frames, scenes });
 }
 
 /** The bridge, as the extension marks the page and answers a hand-off. */
@@ -225,7 +227,21 @@ test('New post → Video thread lays out Recap first with its sheet, saves it, a
   await expect(posts(page).first().locator('textarea')).toHaveValue(RECAP);
   await expect(page.getByTestId('video-thread').locator('.vt-order.on .vt-order-name')).toHaveText('Recap first');
   await expect(page.getByTestId('recap-picture').getByRole('radio', { name: 'Proofs sheet' })).toHaveAttribute('aria-checked', 'true');
+  await expect(posts(page).first().locator('.first-pics img')).toHaveAttribute('src', /contact%20sheet\.jpg/);
   expect(sheets).toHaveLength(1);
+
+  // the gate blurred in its proof since: the old sheet leaves its post, and a press makes another
+  sheets.scenes[VIDEO].scenes[1].thumb = 'media/.thumbs/blurred.jpg';
+  await page.locator('.tool-header').getByRole('button', { name: 'Posts' }).click();
+  await card.locator('.ph-open').click();
+  const waiting = page.getByTestId('recap-sheet-pending');
+  await expect(waiting).toContainText('Proofs sheet');
+  await expect(posts(page).first().locator('.first-pics')).toHaveCount(0);
+  expect(sheets).toHaveLength(1);
+  await waiting.getByRole('button', { name: 'Make it now' }).click();
+  await expect(posts(page).first().locator('.first-pics img')).toHaveAttribute('src', /contact%20sheet\.jpg/);
+  expect(sheets).toHaveLength(2);
+  expect(sheets[1].jpeg).toBe(true);
   fixture.expectNoUnexpectedRequests();
 });
 
