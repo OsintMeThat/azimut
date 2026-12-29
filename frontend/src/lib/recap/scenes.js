@@ -11,8 +11,7 @@
  */
 import { FRAME, MARGIN, PAGE, beads, crosses, grown, overlaps, through } from './page.js';
 import { MAX_TILE_ZOOM } from './ground.js';
-import { placeLabels } from './labels.js';
-import { at, closest, dotBox, fitView, labelSize, locatorIn, mainScale, pointersOn, scaleRoom, townsOn } from './layout.js';
+import { at, closest, dotBox, fitView, labelSize, layLabels, locatorIn, mainScale, pointersOn, scaleRoom, townsOn } from './layout.js';
 
 export const MOST_SCENES = 6;
 /** The shapes a picture is held between: 4:5 upright, 16:9 wide. */
@@ -160,10 +159,13 @@ function laidOut({ view, laid }, { places, measure, furniture, scaleRight, credi
   const dots = places.map((place, i) => ({ x: spots[i][0], y: spots[i][1], number: place.number, box: dotBox(spots[i]) }));
   const locatorBox = world ? cornerFor(LOCATOR, [...furniture, barBox, ...boxes], dots.map((one) => grown(one.box, 14)), laid.map((one) => one.tie)) : null;
   const pictures = laid.map(({ place, box, tie }) => {
-    const size = labelSize(measure, place.number, place.time);
+    const whole = labelSize(measure, place.number, place.time);
+    // a picture narrower than its time says its number alone
+    const time = whole.w <= box.w ? place.time ?? '' : '';
+    const { w, slip } = labelSize(measure, place.number, time);
     return {
       number: place.number, tie, box: { ...box, y: box.y + TAB, h: box.h - TAB },
-      label: { ...size, box: { x: box.x - FRAME, y: box.y, w: size.w, h: TAB }, number: String(place.number), time: size.w <= box.w ? place.time ?? '' : '' },
+      label: { box: { x: box.x - FRAME, y: box.y, w, h: TAB }, slip, number: String(place.number), time },
     };
   });
   const tied = new Set(laid.map((one) => one.place));
@@ -172,16 +174,15 @@ function laidOut({ view, laid }, { places, measure, furniture, scaleRight, credi
     id: `place-${place.number}`, anchor: dots[places.indexOf(place)].box, ...labelSize(measure, place.number, place.time), number: String(place.number), time: place.time ?? '',
   }));
   const taken = [...furniture, barBox, ...boxes, ...(locatorBox ? [locatorBox] : [])];
-  const placed = placeLabels(items, {
+  const placed = layLabels(items, {
     bounds: { x: 14, y: 14, w: PAGE.width - 28, h: PAGE.height - 28 },
     dots: dots.map((one) => ({ id: `place-${one.number}`, box: one.box })), taken, lines: laid.map((one) => one.tie),
   });
-  const labels = placed.labels.map((one, i) => ({ ...one, number: items[i].number, time: items[i].time, slip: items[i].slip })).filter((one) => one.box);
   const inOrder = [...places].sort((a, b) => a.number - b.number).map((one) => at(view, one));
-  const covered = [...taken, ...labels.map((one) => one.box), ...dots.map((one) => grown(one.box, 4)), ...laid.map((one) => one.tie).flatMap(beads)];
+  const covered = [...taken, ...placed.labels.map((one) => one.box), ...dots.map((one) => grown(one.box, 4)), ...laid.map((one) => one.tie).flatMap(beads)];
   const named = townsOn(view, towns, { taken: covered, measure });
   return {
-    kind: 'scenes', view, dots, labels, pictures, loupes: [], scale, scaleBox: barBox, clear: placed.clear,
+    kind: 'scenes', view, dots, labels: placed.labels, pictures, loupes: [], scale, scaleBox: barBox, clear: placed.clear,
     line: line ? inOrder : null,
     towns: named,
     pointers: named.length ? [] : pointersOn(view, places, towns, { taken: covered, measure }),

@@ -82,23 +82,30 @@ export function defaultCanvas(width, height) {
 const BRIGHT = 0.46;
 const DARK = 0.27;
 
-/** How bright a canvas is as a whole, 0 to 1, or null when it cannot be read. */
+/** The brightest a roof or a cloud stays, 0 to 255: under the white of the marks. */
+const WHITEST = 218;
+/** How spread its brightness is on ground that needs no relief given back, a city's roofs and shadows. */
+const RELIEF = 0.15;
+
+/** How bright a canvas is as a whole and how spread that is, 0 to 1 each, or null when it cannot be read. */
 function brightness(canvas, makeCanvas) {
-  const small = makeCanvas(32, 18);
+  const [w, h] = [64, 36];
+  const small = makeCanvas(w, h);
   const ctx = small.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(canvas, 0, 0, 32, 18);
-  const data = ctx.getImageData(0, 0, 32, 18)?.data;
+  ctx.drawImage(canvas, 0, 0, w, h);
+  const data = ctx.getImageData(0, 0, w, h)?.data;
   if (!data?.length) return null;
-  let sum = 0;
-  for (let i = 0; i < data.length; i += 4) sum += data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
-  return sum / (data.length / 4) / 255;
+  const levels = Array.from({ length: data.length / 4 }, (_, i) => (data[i * 4] * 0.299 + data[i * 4 + 1] * 0.587 + data[i * 4 + 2] * 0.114) / 255);
+  const mean = levels.reduce((sum, one) => sum + one, 0) / levels.length;
+  return { mean, spread: Math.sqrt(levels.reduce((sum, one) => sum + (one - mean) ** 2, 0) / levels.length) };
 }
 
 /**
  * A ground calmed in place, for the marks to stand out. Imagery is given back the relief a
- * flat desert loses, taken a little towards grey, then held between two brightnesses: sand is
- * multiplied down, which keeps its relief where a dark veil would fog it, and dark fields
- * or sea are lifted. A drawn map is paled.
+ * flat desert loses, the less the more it has, taken a little towards grey, its whites kept
+ * under the marks' own, then held between two brightnesses: sand is multiplied down, which
+ * keeps its relief where a dark veil would fog it, and dark fields or sea are lifted. A
+ * drawn map is paled.
  */
 export function calmGround(ctx, background, width, height, makeCanvas = defaultCanvas) {
   const lay = (operation, colour) => {
@@ -111,13 +118,14 @@ export function calmGround(ctx, background, width, height, makeCanvas = defaultC
     lay('saturation', 'rgba(128, 128, 128, 0.5)');
     lay('source-over', 'rgba(255, 255, 255, 0.34)');
   } else {
-    const level = brightness(ctx.canvas, makeCanvas) ?? BRIGHT;
-    ctx.globalCompositeOperation = level < DARK ? 'soft-light' : 'overlay';
-    ctx.globalAlpha = 0.5;
-    ctx.drawImage(ctx.canvas, 0, 0);
+    const { mean, spread } = brightness(ctx.canvas, makeCanvas) ?? { mean: BRIGHT, spread: RELIEF };
+    ctx.globalCompositeOperation = mean < DARK ? 'soft-light' : 'overlay';
+    ctx.globalAlpha = 0.55 * Math.max(0, 1 - spread / RELIEF);
+    if (ctx.globalAlpha > 0.02) ctx.drawImage(ctx.canvas, 0, 0);
     ctx.globalAlpha = 1;
     lay('saturation', 'rgba(128, 128, 128, 0.2)');
-    const after = brightness(ctx.canvas, makeCanvas) ?? BRIGHT;
+    lay('darken', `rgb(${WHITEST}, ${WHITEST}, ${WHITEST})`);
+    const after = brightness(ctx.canvas, makeCanvas)?.mean ?? BRIGHT;
     if (after > BRIGHT) {
       const by = Math.round(255 * Math.max(0.68, BRIGHT / after));
       lay('multiply', `rgb(${by}, ${by}, ${Math.min(255, by + 3)})`);

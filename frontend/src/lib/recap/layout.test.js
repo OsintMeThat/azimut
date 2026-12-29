@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import world from '../plate/world.json';
 import { project } from '../plate/geo.js';
 import { PAGE, overlaps } from './page.js';
-import { closest, fitView, groupWords, loupeLinks, mapPlan, roundKm, together } from './layout.js';
+import { closest, fitView, groupWords, layLabels, loupeLinks, mapPlan, roundKm, together } from './layout.js';
 import { FURNITURE, cluster, covered, measure, place } from './plan.fixture.js';
 
 /** The recap map laid out: every place told apart, nothing over anything, and where in the world it is. */
@@ -67,6 +67,18 @@ describe('the labels', () => {
     expect(laid.dots).toHaveLength(places.length);
     const said = [...laid.labels.filter((one) => /^\d+$/.test(one.number)), ...laid.loupes.flatMap((one) => one.labels)].map((one) => Number(one.number));
     expect(said.sort((a, b) => a - b)).toEqual(numbers(places));
+  });
+
+  it('are numbers alone where so many places stand together that times leave no room', () => {
+    const items = Array.from({ length: 9 }, (_, i) => ({
+      id: `p${i}`, anchor: { x: 40 + (i % 3) * 70, y: 40 + Math.floor(i / 3) * 70, w: 22, h: 22 }, w: 170, h: 38, slip: 38, number: String(i + 1), time: '0:10–0:20',
+    }));
+    const where = (w, h) => ({ bounds: { x: 0, y: 0, w, h }, dots: items.map((one) => ({ id: one.id, box: one.anchor })) });
+    const [tight, wide] = [layLabels(items, where(260, 260)), layLabels(items, where(900, 700))];
+    expect([tight.clear, wide.clear]).toEqual([true, true]);
+    expect(new Set(tight.labels.map((one) => one.time))).toEqual(new Set(['']));
+    expect(tight.labels.map((one) => [one.number, one.box.w])).toEqual(items.map((one) => [one.number, 38]));
+    expect(new Set(wide.labels.map((one) => one.time))).toEqual(new Set(['0:10–0:20']));
   });
 
   it('answers the same map for the same places', () => {
@@ -162,6 +174,10 @@ describe('the ground around', () => {
     expect(Math.cos(laid.pointers[1].angle)).toBeLessThan(-0.7);
     expect(covered(laid)).toEqual([]);
     expect(plan(APART, { towns: [town('Away', 20, 45)] }).pointers).toEqual([]);
+    // a town 100 km off is the nearest only when no other lies on the page, under a label
+    const hidden = town('Hidden', APART[0].lat, APART[0].lon);
+    expect(plan(APART, { towns: [town('Off', 16.85, 45.17)] }).pointers.map((one) => one.label)).toEqual(['Off 105 km']);
+    expect(plan(APART, { towns: [hidden, town('Off', 16.85, 45.17)] })).toMatchObject({ towns: [], pointers: [] });
   });
 
   it('rounds a distance as people say it', () => {

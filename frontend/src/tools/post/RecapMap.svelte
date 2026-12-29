@@ -58,7 +58,7 @@
   const onMap = $derived(shows !== 'sheet');
   const noMap = $derived(slides !== null && !onMap && !fit.ok);
 
-  const KINDS = $derived([
+  const kinds = $derived([
     {
       id: 'map', name: 'Map', off: !fit.ok,
       title: fit.ok ? 'The places on a map, numbered as the recap lists them' : 'No map for these places',
@@ -138,7 +138,7 @@
   <div class="rm-row" role="radiogroup" aria-label="Recap picture">
     <span class="label">Recap picture</span>
     <div class="rm-seg">
-      {#each KINDS as one (one.id)}
+      {#each kinds as one (one.id)}
         <button type="button" class="btn btn-sm" class:btn-primary={shows === one.id} class:btn-ghost={shows !== one.id} role="radio"
           aria-checked={shows === one.id} disabled={one.off} title={one.title} onclick={() => shows !== one.id && onrecap?.(one.id)}>{one.name}</button>
       {/each}

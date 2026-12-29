@@ -6875,7 +6875,8 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
     then its time in the video (`0:18–0:49`, `+1` for a further moment, no time for the
     whole video). The number always stands next to its dot, so a label on the left reads
     time first. No label covers another, a dot, the scale, the credit or the signature:
-    one with no room beside its dot stands off on a thin leader (`recap/labels.js`).
+    one with no room beside its dot stands off on a thin leader (`recap/labels.js`), and
+    where a crowd leaves no room for times the numbers stand alone.
   - **The loupe.** Places less than 56 pixels apart are a group: the map outlines their
     spot with their numbers, and a loupe in a free corner shows them apart on its own
     closer ground, with its own scale, tied to the outline by two lines. Any place its
@@ -6890,11 +6891,13 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
     some land shows, and a disputed area is drawn in no country's colour. The country is
     the one the case holds for the place, else the nearest town's. On satellite, up to
     five towns are named; a map that holds none points at the nearest one past its edge,
-    with how far it is from the places (*Al Hazm 49 km*, up to 150 km). They come from
+    with how far it is from the places (*Al Hazm 49 km*, up to 150 km, or 75 km when a
+    nearer one lies hidden on the map). They come from
     the app's own gazetteer (`GET /api/geo/towns`), written as an English map does, and
     are credited when one is named. The Map ground names its own.
   - **The ground** is calmed so the marks stand out: imagery held between two
-    brightnesses, OpenStreetMap paled (`recap/ground.js`). The credit is always printed,
+    brightnesses, its whites under the labels' and a flat desert given some relief,
+    OpenStreetMap paled (`recap/ground.js`). The credit is always printed,
     small and haloed, at the bottom right.
   - **With scenes** is the same map as the whole ground with a picture of each place round
     it, tied to its dot, its number and time over it, for up to six places; past six it is

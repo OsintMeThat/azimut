@@ -54,14 +54,15 @@ describe('how deep the imagery goes', () => {
 });
 
 describe('the ground drawn', () => {
-  const canvas = (level = 120) => (width, height) => {
+  /** A canvas whose pixels read as these grey levels, turn by turn. */
+  const canvas = (...levels) => (width, height) => {
     const calls = [];
     const ctx = new Proxy({}, {
       get(target, key) {
         if (key in target) return target[key];
         if (key === 'canvas') return made;
-        if (key === 'getImageData') return () => ({ data: new Uint8ClampedArray(32 * 18 * 4).fill(level) });
-        return (...args) => { calls.push([key, target.globalCompositeOperation, ...args]); };
+        if (key === 'getImageData') return () => ({ data: Uint8ClampedArray.from({ length: 64 * 36 * 4 }, (_, i) => levels[Math.floor(i / 4) % levels.length]) });
+        return (...args) => { calls.push([key, target.globalCompositeOperation, target.globalAlpha, ...args]); };
       },
       set(target, key, value) { target[key] = value; return true; },
     });
@@ -69,35 +70,46 @@ describe('the ground drawn', () => {
     return made;
   };
   const operations = (drawn) => drawn.canvas.calls.filter(([op]) => op === 'fillRect').map(([, operation]) => operation).filter(Boolean);
+  const loadTile = async () => ({ close() {} });
 
   it('is plain with no tile asked, for the preview before the press', async () => {
-    const drawn = await drawGround(VIEW, 'satellite', 480, 270, { makeCanvas: canvas() });
+    const drawn = await drawGround(VIEW, 'satellite', 480, 270, { makeCanvas: canvas(120) });
     expect([drawn.asked, drawn.missing]).toEqual([0, 0]);
     expect(drawn.canvas.calls.map(([op]) => op)).toEqual(['fillRect']);
   });
 
   it('asks five at a time at most and counts what did not come', async () => {
     let [open, most] = [0, 0];
-    const loadTile = vi.fn(async (provider, tile) => {
+    const holed = vi.fn(async (provider, tile) => {
       most = Math.max(most, open += 1);
       await Promise.resolve();
       open -= 1;
       if (tile.y % 2) throw new Error('offline');
       return { close() {} };
     });
-    const drawn = await drawGround(VIEW, 'map', PAGE.width, PAGE.height, { loadTile, makeCanvas: canvas() });
-    expect(loadTile).toHaveBeenCalledTimes(drawn.asked);
-    expect(new Set(loadTile.mock.calls.map(([provider]) => provider))).toEqual(new Set(['osm']));
+    const drawn = await drawGround(VIEW, 'map', PAGE.width, PAGE.height, { loadTile: holed, makeCanvas: canvas(120) });
+    expect(holed).toHaveBeenCalledTimes(drawn.asked);
+    expect(new Set(holed.mock.calls.map(([provider]) => provider))).toEqual(new Set(['osm']));
     expect(most).toBe(5);
-    expect(drawn.missing).toBe(loadTile.mock.calls.filter(([, tile]) => tile.y % 2).length);
+    expect(drawn.missing).toBe(holed.mock.calls.filter(([, tile]) => tile.y % 2).length);
   });
 
-  it('is calmed: bright sand taken down, dark ground lifted, the street map paled', async () => {
-    const loadTile = async () => ({ close() {} });
+  it('is calmed: whites kept under the marks\', bright sand taken down, dark ground lifted, the street map paled', async () => {
     const by = async (level, background = 'satellite') => operations(await drawGround(VIEW, background, 480, 270, { loadTile, makeCanvas: canvas(level) }));
-    expect(await by(200)).toEqual(['saturation', 'multiply']);
-    expect(await by(30)).toEqual(['saturation', 'color-dodge']);
-    expect(await by(90)).toEqual(['saturation']);
+    expect(await by(200)).toEqual(['saturation', 'darken', 'multiply']);
+    expect(await by(30)).toEqual(['saturation', 'darken', 'color-dodge']);
+    expect(await by(90)).toEqual(['saturation', 'darken']);
     expect(await by(200, 'map')).toEqual(['saturation', 'source-over']);
+  });
+
+  it('is given relief where it has little, a flat desert, and none where it has its own, a city', async () => {
+    const relief = async (...levels) => {
+      const drawn = await drawGround(VIEW, 'satellite', 480, 270, { loadTile, makeCanvas: canvas(...levels) });
+      return drawn.canvas.calls.find(([op, operation]) => op === 'drawImage' && operation === 'overlay')?.[2] ?? 0;
+    };
+    const [sand, dunes, city] = [await relief(120), await relief(105, 135), await relief(20, 220)];
+    expect(sand).toBeGreaterThan(dunes);
+    expect(dunes).toBeGreaterThan(0.2);
+    expect(city).toBe(0);
   });
 });

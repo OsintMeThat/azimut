@@ -191,6 +191,7 @@ export function loupeLinks(spot, frame) {
 
 /** How large a loupe is, for its places and how many loupes there are. */
 function loupeSize(group, count) {
+  if (group.length > 10) return count > 1 ? { w: 560, h: 400 } : { w: 780, h: 540 };
   if (group.length > 5) return count > 1 ? { w: 500, h: 350 } : { w: 600, h: 420 };
   return count > 1 ? { w: 440, h: 310 } : { w: 540, h: 370 };
 }
@@ -306,7 +307,11 @@ function pointersOn(view, places, towns, { taken, measure }) {
   const near = towns.map((town) => {
     const [x, y] = at(view, town);
     return { town, x, y, away: distance(spot, [town.lon, town.lat]) };
-  }).filter(({ x, y, away }) => away <= FARTHEST.nearest && !(x > 0 && y > 0 && x < PAGE.width && y < PAGE.height)).sort((a, b) => a.away - b.away);
+  });
+  const onPage = ({ x, y }) => x > 0 && y > 0 && x < PAGE.width && y < PAGE.height;
+  // a nearer town lies on the page, under a picture or a label: a far one would pass for the nearest
+  const farthest = near.some(onPage) ? FARTHEST.other : FARTHEST.nearest;
+  near.splice(0, Infinity, ...near.filter((one) => one.away <= farthest && !onPage(one)).sort((a, b) => a.away - b.away));
   for (const { town, x, y, away } of near) {
     if (out.length >= 2 || (town !== near[0].town && away > FARTHEST.other)) break;
     const angle = Math.atan2(y - cy, x - cx);
@@ -421,7 +426,7 @@ export function mapPlan(places, {
     if (!best.length) best = [{ cost: 0, view: base, loupes: [], room: ROOM }];
   }
   if (locatorSlots.length) {
-    best = best.flatMap((plan) => locatorSlots.flatMap((slot) => cuts(slot).map((cut) => {
+    const located = best.flatMap((plan) => locatorSlots.flatMap((slot) => cuts(slot).map((cut) => {
       const boxes = plan.loupes.map((one) => one.box);
       if (boxes.some((box) => overlaps(slot.box, box, 14))) return null;
       const room = roomWith(plan.room, cut);
@@ -433,10 +438,17 @@ export function mapPlan(places, {
       for (const [from, to] of tied.links.flat()) if (through(from, to, slot.box)) cost += 3e3;
       return { ...plan, cost, view, room, locatorBox: slot.box };
     })).filter(Boolean)).sort((a, b) => a.cost - b.cost).slice(0, 6);
+    // the loupes may leave it no corner: the map goes without
+    if (located.length) best = located;
   }
 
-  const options = best.map((plan) => finish(plan, { places, measure, furniture, scaleRight, creditTop, line }));
-  const plan = options.reduce((a, b) => (b.cost < a.cost ? b : a));
+  // the cheapest once its labels are laid out: they only add to what an arrangement costs
+  let plan = null;
+  for (const one of best) {
+    if (plan && one.cost >= plan.cost) break;
+    const whole = finish(one, { places, measure, furniture, scaleRight, creditTop, line });
+    if (!plan || whole.cost < plan.cost) plan = whole;
+  }
   const taken = [...furniture, plan.scaleBox, ...insetBoxes({ ...plan, locator: plan.locatorBox ? { box: plan.locatorBox } : null }),
     ...plan.labels.map((one) => one.box), ...plan.dots.map((one) => one.box), ...plan.loupes.flatMap((one) => [one.spot, ...one.links.flatMap(beads)])];
   const named = townsOn(plan.view, towns, { taken, measure });
@@ -478,7 +490,7 @@ function finish(plan, { places, measure, furniture, scaleRight, creditTop, line 
     marks.push({ id, box: one.spot });
   });
   const inOrder = [...places].sort((a, b) => a.number - b.number).map((place) => at(view, place));
-  const placed = placeLabels(items, {
+  const placed = layLabels(items, {
     bounds: { x: 14, y: 14, w: PAGE.width - 28, h: PAGE.height - 28 },
     dots: marks,
     taken: [...furniture, barBox, ...loupes.map((one) => one.box), ...(plan.locatorBox ? [plan.locatorBox] : [])],
@@ -487,16 +499,31 @@ function finish(plan, { places, measure, furniture, scaleRight, creditTop, line 
   return {
     ...plan, cost: plan.cost + placed.cost, loupes, dots, scale, scaleBox: barBox, clear: placed.clear,
     line: line ? inOrder : null,
-    labels: labelled(placed, items),
+    labels: placed.labels,
   };
 }
 
 /** A path as its segments, none for no path. */
 const segments = (path) => (path ?? []).slice(1).map((to, i) => [path[i], to]);
 
-const labelled = (placed, items) => placed.labels.map((one, i) => ({
-  ...one, number: items[i].number, time: items[i].time, slip: items[i].slip,
-})).filter((one) => one.box);
+/** What labels with no time cost beside labels with theirs: anything but covering something is better. */
+const TIMELESS = 2e5;
+
+/**
+ * The labels of `items` laid out (`labels.placeLabels`), each with what it says: with
+ * their times, or their numbers alone where so many stand together that times leave no
+ * room. `#scenes`, in the post, says every time.
+ */
+export function layLabels(items, where) {
+  const lay = (list) => {
+    const { labels, clear, cost } = placeLabels(list, where);
+    return { clear, cost, labels: labels.map((one, i) => ({ ...one, number: list[i].number, time: list[i].time, slip: list[i].slip })).filter((one) => one.box) };
+  };
+  const full = lay(items);
+  if (full.clear || !items.some((one) => one.time)) return full;
+  const bare = lay(items.map((one) => ({ ...one, w: one.slip, time: '' })));
+  return bare.cost + TIMELESS < full.cost ? { ...bare, cost: bare.cost + TIMELESS } : full;
+}
 
 /** A loupe's own dots, labels and scale, in the page's pixels. */
 function insideLoupe({ group, size, view, box }, places, measure, joined) {
@@ -515,13 +542,13 @@ function insideLoupe({ group, size, view, box }, places, measure, joined) {
     id: `place-${place.number}`, anchor: dots[i].box, ...labelSize(measure, place.number, place.time), number: String(place.number), time: place.time ?? '',
   }));
   const line = joined ? [...places].sort((a, b) => a.number - b.number).map(spot) : null;
-  const placed = placeLabels(items, {
+  const placed = layLabels(items, {
     bounds: grown(box, -9),
     dots: dots.map((one) => ({ id: `place-${one.number}`, box: one.box })),
     taken: [scaleBox(scale, 24)],
     lines: segments(line),
   });
-  return { dots, labels: labelled(placed, items), scale, clear: placed.clear, line };
+  return { dots, labels: placed.labels, scale, clear: placed.clear, line };
 }
 
 export { at, dotBox, locatorIn, mainScale, scaleRoom, townsOn, pointersOn };
