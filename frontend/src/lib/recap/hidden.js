@@ -1,8 +1,7 @@
 /**
  * A scene's footage as its proof lets it be seen: the part its crop or its cut keeps, and
  * every blur box and filled box of the proof over it (`engine/scenes.footage_shown`). The
- * blur is Geo Proof's own (`lib/proofBlur.js`), worked out on the picture at its full size and
- * stronger.
+ * blur is Geo Proof's own (`lib/proofBlur.js`), worked out on the picture at its full size.
  *
  * It answers a picture that hides all of it, or it throws: nobody is handed one that hides
  * a part, and the place then goes without a picture.
@@ -12,8 +11,6 @@ import { blurPatch, fitSurfaceCut, normalizeSourceCrop, normalizeSurfaceAngle } 
 import { defaultCanvas } from './ground.js';
 
 const RAD = Math.PI / 180;
-/** How much harder than Geo Proof a map blurs: at Geo Proof's strength a plate boxed tight can still be guessed. */
-export const HARDER = 2.5;
 /** What shows where a cut picture has none. */
 const EMPTY = '#14161a';
 
@@ -54,7 +51,7 @@ export function shownPicture(picture, hides, { width, blur, makeCanvas = default
   for (const box of hides.boxes.filter((one) => one.kind === 'blur')) {
     const own = { x: box.x - from.x, y: box.y - from.y, w: box.w, h: box.h, rotation: box.rotation };
     if (!blurPatch(own, size, crop)) continue; // off the part shown
-    const blurred = blurredBox(patches, own, { img: picture, sourceNatural: size, crop }, HARDER);
+    const blurred = blurredBox(patches, own, { img: picture, sourceNatural: size, crop });
     if (!blurred) throw new Error('what the proof blurs cannot be blurred');
     ctx.save();
     ctx.translate(box.x, box.y);

@@ -138,9 +138,9 @@ describe('a blur box over a surface', () => {
   });
 
   it('blurs in proportion to what it hides, between a floor and a ceiling', () => {
-    expect(blurRadiusFor({ w: 200, h: 100 })).toBe(20);
-    expect(blurRadiusFor({ w: 10, h: 10 })).toBe(6);
-    expect(blurRadiusFor({ w: 4000, h: 3000 })).toBe(80);
+    expect(blurRadiusFor({ w: 200, h: 100 })).toBe(50);
+    expect(blurRadiusFor({ w: 10, h: 10 })).toBe(15);
+    expect(blurRadiusFor({ w: 4000, h: 3000 })).toBe(200);
   });
 });
 

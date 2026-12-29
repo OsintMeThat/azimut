@@ -44,6 +44,7 @@ const { EXTENSION_WINDOW_KEY } = await import('./post/extensionWindow.js');
 const { VIDEO_THREAD_STARTERS } = await import('../lib/post.js');
 const { recapKey, recapPlaces } = await import('../lib/recapMap.js');
 const { videoSlides } = await import('../lib/videoThread.js');
+const { sheetKey } = await import('../lib/proofSheet.js');
 
 const CASE = { id: 'case-1', folders: [], entities: [] };
 const VIDEO = 'media/convoy.mp4';
@@ -113,6 +114,8 @@ const saved = async () => {
 };
 /** What a map of the video's places is made of for these choices, as a draft keeps it. */
 const keyOf = (options) => recapKey(recapPlaces(videoSlides(lists.scenes[VIDEO]).slides), options);
+/** What a proofs sheet of the video's proofs is made of as they stand, as a draft keeps it. */
+const sheetKeyNow = () => sheetKey(videoSlides(lists.scenes[VIDEO]).slides);
 /** The places as Geo Proof leaves them once `edit(row)` changed them, `rows` of them added. */
 const caseMoves = (edit, rows = []) => {
   lists.scenes[VIDEO] = { ...SCENES, scenes: [...lists.scenes[VIDEO].scenes.map((row) => ({ ...row, ...edit(row) })), ...rows] };
@@ -144,6 +147,8 @@ async function pickSheet() {
 }
 /** The recap map waiting on post 1 to be made, or null once one is made for the choices. */
 const pendingMap = () => target.querySelector('[data-testid="recap-map-pending"]');
+/** The proofs sheet waiting on its post to be made again, or null while the one it has is of the proofs as they are. */
+const pendingSheet = () => target.querySelector('[data-testid="recap-sheet-pending"]');
 const recapPicturePath = () => target.querySelector('.first-pics img')?.getAttribute('src') ?? null;
 /** Copy all, from the bottom of the thread: the words copied, then the map made if it is to make. */
 async function copyAll() {
@@ -732,7 +737,7 @@ describe('the recap map', () => {
     expect(draftWrites()).toHaveLength(0);
   });
 
-  it('opens a thread saved with its map on the map, and one saved before maps on its sheet', async () => {
+  it('opens a thread saved with its map on the map, and one saved before maps on the sheet, to make again', async () => {
     const stateOf = (name, extra) => ({ title: name, state: {
       kind: 'video', video: VIDEO, order: 'recap', first: 'recap', posts: VIDEO_THREAD_STARTERS[0].posts, body: VIDEO_THREAD_STARTERS[0].body,
       mention: '@GeoConfirmed', source: SOURCE, target: 'x', tweet1: RECAP, tweet1Edited: false, mediaEnabled: false, mediaType: 'none',
@@ -767,9 +772,12 @@ describe('the recap map', () => {
     [...home().querySelectorAll('.ph-open')][1].click();
     await settle();
     expect(radios('Recap picture').find((one) => one.getAttribute('aria-checked') === 'true').textContent).toBe('Proofs sheet');
-    expect(target.querySelector('.first-pics img').getAttribute('src')).toContain(encodeURIComponent('contact sheet'));
+    // kept with no word of what it was drawn of: made again at a press, and not before
+    expect(pendingSheet()).not.toBeNull();
+    expect(target.querySelector('.first-pics')).toBeNull();
     await saved();
     expect(draftWrites()).toHaveLength(0);
+    expect(sheets.file).not.toHaveBeenCalled();
   });
 });
 
@@ -914,12 +922,187 @@ describe('the recap is of the places as the case holds them', () => {
   });
 
   it('says so when its recap goes with no picture', async () => {
-    await openThread({ sheet: SHEET, firstMedia: [], firstMediaType: 'none' });
+    await openThread({ sheet: SHEET, sheetKey: sheetKeyNow(), firstMedia: [], firstMediaType: 'none' });
     clipboard();
     publish();
     await settle();
     expect(sent()[0].files).toEqual([]);
     expect(toasts()).toContain('The recap has no picture');
+  });
+});
+
+describe('the proofs sheet is of the proofs as they are', () => {
+  const publish = () => target.querySelector('[data-guide="post.publish"]').click();
+  const sent = () => bridge.handOffPost.mock.calls.at(-1)[0].posts;
+  const AGAIN = 'media/Convoy on the coast road contact sheet 2.jpg';
+  /** The gate's plate blurred in Geo Proof: its picture saved again under the same name. */
+  const blurred = () => caseMoves((row) => (row.proof === 'gate' ? { thumb: 'media/.thumbs/blurred.jpg' } : {}));
+  /** The thread on its proofs sheet, then the case moved while another tool was open. */
+  async function sheetThen(moves) {
+    await startFromGallery();
+    await pickSheet();
+    expect(sheets.file).toHaveBeenCalledTimes(1);
+    uiState.tool = 'proof';
+    await settle();
+    moves();
+    uiState.tool = 'post';
+    await settle();
+    sheets.file = vi.fn(async () => AGAIN);
+  }
+  /** A saved thread carrying its sheet, opened from the home. */
+  async function openSheet(extra) {
+    lists.drafts = [{ name: 'Convoy', title: 'Convoy', target: 'x', kind: 'video', video: VIDEO, posts: 1 }];
+    lists.saved = { Convoy: { title: 'Convoy', state: {
+      kind: 'video', video: VIDEO, order: 'recap', first: 'recap', posts: VIDEO_THREAD_STARTERS[0].posts, body: VIDEO_THREAD_STARTERS[0].body,
+      mention: '@GeoConfirmed', source: SOURCE, target: 'x', tweet1: RECAP, tweet1Edited: false, mediaEnabled: false, mediaType: 'none',
+      extraTweets: [], sheet: SHEET, firstMedia: [SHEET], firstMediaType: 'images', ...extra,
+    } } };
+    await mountPost();
+    home().querySelector('.ph-open').click();
+    await settle();
+  }
+  beforeEach(() => { bridge.installed = '0.3.4'; });
+
+  it('is taken off once a proof is blurred, and made again when the thread goes', async () => {
+    await sheetThen(blurred);
+    // the sheet with the plate in clear is on no post, and nothing is filed for coming back
+    expect(pendingSheet().textContent.replace(/\s+/g, ' ').trim()).toBe('Proofs sheet Make it now Download');
+    expect(target.querySelector('.first-pics')).toBeNull();
+    expect(sheets.file).not.toHaveBeenCalled();
+    clipboard();
+    publish();
+    await settle();
+    expect(sheets.file).toHaveBeenCalledTimes(1);
+    expect(sheets.file.mock.calls[0][1].slides[1].row.thumb).toBe('media/.thumbs/blurred.jpg');
+    expect(sent()[0].files).toEqual([AGAIN]);
+    expect(api.del).not.toHaveBeenCalled();
+    await saved();
+    expect(draftWrites().at(-1)[1].state).toMatchObject({ sheet: AGAIN, sheetKey: sheetKeyNow(), firstMedia: [AGAIN] });
+    // the same proofs, the same sheet
+    publish();
+    await settle();
+    expect(sheets.file).toHaveBeenCalledTimes(1);
+  });
+
+  it('is made on its own press, to be seen before', async () => {
+    await sheetThen(blurred);
+    button(pendingSheet(), 'Make it now').click();
+    await settle();
+    expect(sheets.file).toHaveBeenCalledTimes(1);
+    expect(pendingSheet()).toBeNull();
+    expect(recapPicturePath()).toContain(encodeURIComponent('contact sheet 2'));
+    expect(bridge.handOffPost).not.toHaveBeenCalled();
+  });
+
+  it('stays as it is while its proofs do, a place moved included', async () => {
+    await sheetThen(() => caseMoves((row) => (row.proof === 'gate' ? { points: [{ lat: 48.9, lon: 2.4, coords: '48.900000, 2.400000', label: '' }] } : {})));
+    expect(posts()[0].text).toContain('2. [0:15] - 48.900000, 2.400000');
+    expect(pendingSheet()).toBeNull();
+    expect(recapPicturePath()).toContain(encodeURIComponent('contact sheet.jpg'));
+    clipboard();
+    publish();
+    await settle();
+    expect(sheets.file).not.toHaveBeenCalled();
+    expect(sent()[0].files).toEqual([SHEET]);
+  });
+
+  it('is made again when a proof changed while it was drawn', async () => {
+    const drawn = [];
+    sheets.file = vi.fn(() => new Promise((resolve) => { drawn.push(resolve); }));
+    await startFromGallery();
+    await pickSheet();
+    clipboard();
+    publish();
+    await settle();
+    blurred();
+    caseState.rev += 1;
+    await settle();
+    drawn[0](SHEET);
+    await settle();
+    expect(bridge.handOffPost).not.toHaveBeenCalled();
+    expect(toasts().some((said) => said.includes('could not be made'))).toBe(false);
+    expect(drawn).toHaveLength(2);
+    drawn[1](AGAIN);
+    await settle();
+    expect(sent()[0].files).toEqual([AGAIN]);
+  });
+
+  it('stops the thread when it cannot be made again, the old one left out', async () => {
+    await sheetThen(blurred);
+    sheets.file = vi.fn(async () => { throw new Error('no canvas'); });
+    clipboard();
+    publish();
+    await settle();
+    expect(bridge.handOffPost).not.toHaveBeenCalled();
+    expect(toasts()).toContain('The proofs sheet could not be made, so X was not opened.');
+    expect(target.querySelector('.first-pics')).toBeNull();
+    expect(button(panel(), 'Try again')).toBeDefined();
+  });
+
+  it('is made again for a draft of an earlier build, and leaves a picture of the analyst\'s own', async () => {
+    await openSheet({});
+    sheets.file = vi.fn(async () => AGAIN);
+    clipboard();
+    publish();
+    await settle();
+    expect(sent()[0].files).toEqual([AGAIN]);
+
+    unmount(app);
+    target.remove();
+    sheets.file.mockClear();
+    await openSheet({ firstMedia: ['media/my own recap.jpg'] });
+    expect(pendingSheet()).toBeNull();
+    publish();
+    await settle();
+    expect(sheets.file).not.toHaveBeenCalled();
+    expect(sent()[0].files).toEqual(['media/my own recap.jpg']);
+  });
+
+  it('shows a thread that went out with the sheet it went out with', async () => {
+    await openSheet({ publish: { posted_at: '2026-11-10T10:05:00Z', site: 'x', url: null } });
+    button(target, 'Write').click();
+    await settle();
+    expect(pendingSheet()).toBeNull();
+    expect(recapPicturePath()).toContain(encodeURIComponent('contact sheet.jpg'));
+  });
+});
+
+describe('a recap that is not the first post', () => {
+  const blocks = () => [...target.querySelectorAll('.tweet-block')];
+  const inOrder = async () => {
+    lists.drafts = [{ name: 'Convoy', title: 'Convoy', target: 'x', kind: 'video', video: VIDEO, posts: 2 }];
+    lists.saved = { Convoy: { title: 'Convoy', state: {
+      kind: 'video', video: VIDEO, title: '', order: ['video', 'recap', 'places'], first: 'video', posts: VIDEO_THREAD_STARTERS[0].posts,
+      body: VIDEO_THREAD_STARTERS[0].body, mention: '@GeoConfirmed', source: SOURCE, target: 'x', tweet1: `Source: ${SOURCE}`, tweet1Edited: false,
+      mediaEnabled: false, mediaType: 'none', firstMedia: [VIDEO], firstMediaType: 'video', recap: 'map', mapOptions: {},
+      extraTweets: [{ key: 'recap', text: RECAP, mediaPaths: [], mediaType: 'none' }],
+    } } };
+    await mountPost();
+    home().querySelector('.ph-open').click();
+    await settle();
+  };
+
+  it('waits for its map on its own post, the video staying on the first', async () => {
+    await inOrder();
+    expect(blocks()[0].querySelector('[data-testid="recap-map-pending"]')).toBeNull();
+    expect(blocks()[0].textContent).toContain('convoy.mp4');
+    expect(blocks()[1].querySelector('[data-testid="recap-map-pending"]')).not.toBeNull();
+    button(target, 'Preview').click();
+    await settle();
+    expect([...target.querySelectorAll('[data-testid="preview-post"]')].map((post) => !!post.querySelector('.tp-later')).slice(0, 2)).toEqual([false, true]);
+  });
+
+  it('has its map made by its own Copy, not by the video\'s', async () => {
+    await inOrder();
+    const writeText = clipboard();
+    button(blocks()[0], 'Copy').click();
+    await settle();
+    expect(sheets.make).not.toHaveBeenCalled();
+    button(blocks()[1], 'Copy').click();
+    await settle();
+    expect(writeText.mock.calls.at(-1)[0]).toBe(RECAP);
+    expect(sheets.make).toHaveBeenCalledTimes(1);
+    expect(blocks()[1].textContent).toContain('recap map.jpg');
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  SHEET_COLORS, SHEET_HEIGHT, SHEET_MAX, SHEET_MAX_BYTES, SHEET_WIDTH, buildProofSheet, containIn, sheetLayout, sheetTiles,
+  SHEET_COLORS, SHEET_HEIGHT, SHEET_MAX, SHEET_MAX_BYTES, SHEET_WIDTH, buildProofSheet, containIn, sheetKey, sheetLayout, sheetTiles,
 } from './proofSheet.js';
 
 /**
@@ -52,6 +52,31 @@ function pictures() {
   };
   return { log, loadPicture, most: () => most, open: () => open };
 }
+
+describe('what a sheet is made of', () => {
+  const seen = (i, thumb, extra = {}) => slide(i, { row: { thumb: `media/.thumbs/${thumb}.jpg` }, ...extra });
+  const made = sheetKey([seen(1, 'aa'), seen(2, 'bb')]);
+
+  it('is the same for the same pictures and times, a proof renamed or titled included', () => {
+    expect(sheetKey([seen(1, 'aa'), seen(2, 'bb')])).toBe(made);
+    expect(sheetKey([seen(1, 'aa', { title: 'Bridge', png: 'proofs/bridge.png' }), seen(2, 'bb')])).toBe(made);
+  });
+
+  it.each([
+    ['a proof saved with another picture under its name', [seen(1, 'cc'), seen(2, 'bb')]],
+    ['another time', [seen(1, 'aa', { moments: [{ start: 3, end: null }] }), seen(2, 'bb')]],
+    ['another order', [seen(2, 'bb'), seen(1, 'aa')]],
+    ['a proof more', [seen(1, 'aa'), seen(2, 'bb'), seen(3, 'dd')]],
+  ])('is another for %s', (_what, slides) => {
+    expect(sheetKey(slides)).not.toBe(made);
+  });
+
+  it('knows a picture with no thumbnail by its file, and leaves out what the sheet does not draw', () => {
+    expect(sheetKey([slide(1)])).not.toBe(sheetKey([slide(1, { png: 'proofs/other.png' })]));
+    const full = Array.from({ length: SHEET_MAX }, (_, i) => slide(i + 1));
+    expect(sheetKey([...full, slide(SHEET_MAX + 1)])).toBe(sheetKey(full));
+  });
+});
 
 describe('the tiles', () => {
   it('number the slides as the thread posts them, the time beside each as a post prints it, none for the whole video', () => {

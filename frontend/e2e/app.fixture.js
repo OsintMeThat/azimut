@@ -2547,6 +2547,8 @@ export async function installAppFixture(page, options = {}) {
       return json(route, { video: url.searchParams.get('video'), scenes: [], taken: [], used: {}, geolocating: null, collages: [] });
     }
 
+    if (/^\/api\/cases\/[^/]+\/online$/.test(path) && request.method() === 'GET') return json(route, { place: null });
+    if (path === '/api/geo/towns' && request.method() === 'GET') return json(route, { towns: [], attribution: '' });
     unexpected.push(`${request.method()} ${path}`);
     return json(route, { detail: `Unhandled browser fixture request: ${path}` }, 404);
   });

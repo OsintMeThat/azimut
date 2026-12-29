@@ -16,8 +16,9 @@
    *
    * Light by design: it reads only what the composer hands it (`posts`, as the extension
    * would get them), draws only while it is shown, on thumbnails rather than files, and
-   * asks nothing of the network. A recap map still to make shows the composer's small
-   * preview of it (`recap`), never a map made for the occasion.
+   * asks nothing of the network. A recap picture still to make holds its place on its post
+   * (`later`), a map on the composer's small preview of it (`recap`), never one made for the
+   * occasion.
    *
    * The author's round avatar is the logo of Settings › Publishing when there is one, read
    * at the address every tool reads it (`lib/myLogo.js`), so the copy the browser holds
@@ -34,7 +35,8 @@
   let {
     /** Whether the preview stands in for the posts being written. */
     open = $bindable(false),
-    /** The posts as they go out (`lib/post.js` `handoffThread`): `{ text, files, alt? }`. */
+    /** The posts as they go out (`threadPreview.previewThread`): `{ text, files, alt?, later? }`,
+        `later` the recap picture its post waits for, 'map' or 'sheet'. */
     posts = [],
     target = 'x',
     caseId = '',
@@ -42,8 +44,8 @@
     media = null,
     /** The case's proofs (`GET /proofs`), for a proof picture's thumbnail. */
     proofs = null,
-    /** A recap map still to make, on the first post: its preview's address, '' while drawn, null for none. */
-    recap = null,
+    /** The small preview of a recap map still to make: its address, '' while it is drawn. */
+    recap = '',
     /** The source post the thread replies under, `{ site, url }`, or null. */
     reply = null,
     /** How many files past four on a post stay behind. */
@@ -52,9 +54,9 @@
 
   const sky = $derived(target === 'bluesky');
   const author = $derived(previewAuthor(prefs.signatureHandle));
-  const readings = $derived(posts.map((post, i) => {
+  const readings = $derived(posts.map((post) => {
     const pictures = postPictures(post.files, { caseId, media, proofs, alt: post.alt });
-    if (i === 0 && recap !== null) pictures.unshift({ path: '', video: false, src: recap || null, alt: '', later: true });
+    if (post.later) pictures.unshift({ path: '', video: false, src: (post.later === 'map' && recap) || null, alt: '', later: post.later });
     return { ...previewText(target, post.text), pictures };
   }));
   const overPosts = $derived(readings.filter((post) => post.over > 0).length);
@@ -157,7 +159,7 @@
                     {#if picture.src}
                       <img src={picture.src} alt={picture.alt} loading="lazy" decoding="async" use:shaped={picture.later ? '' : picture.src} />
                     {:else if picture.later}
-                      <span class="tp-ground"><Icon name="satellite" size={20} /></span>
+                      <span class="tp-ground"><Icon name={picture.later === 'map' ? 'satellite' : 'proof'} size={20} /></span>
                     {/if}
                     {#if picture.video}<span class="tp-play" role="img" aria-label="Video"><Icon name="play" size={16} /></span>{/if}
                     {#if picture.alt}<span class="tp-alt" title={picture.alt}>ALT</span>{/if}
@@ -166,7 +168,7 @@
               </div>
               {#if post.pictures[0].later}
                 <!-- under the picture, where it hides no pin, scale or credit of the map -->
-                <p class="tp-later" title="Drawn whole and filed in Media when the thread goes out">The map is made when you publish.</p>
+                <p class="tp-later" title="Drawn whole and filed in Media when the thread goes out">{post.pictures[0].later === 'map' ? 'The map' : 'The proofs sheet'} is made when you publish.</p>
               {/if}
             {/if}
           </div>

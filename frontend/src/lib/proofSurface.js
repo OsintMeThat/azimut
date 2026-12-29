@@ -343,11 +343,12 @@ export function blurPatch(rect, natural, crop, margin = 0) {
  *
  * Proportional to the box, so a licence plate and a whole street get a blur of
  * the same strength *relative to what they hide*; a fixed radius either leaves a
- * small box legible or costs a fortune on a large one. The floor is what makes
- * a thumbnail-sized box unreadable; the ceiling is where Konva's own blur stops
- * improving.
+ * small box legible or costs a fortune on a large one. Half the box's short side:
+ * at a fifth of it, the letters of a plate boxed tight could still be made out. The
+ * floor is what makes a thumbnail-sized box unreadable, the ceiling what a face
+ * filling the picture needs.
  */
 export function blurRadiusFor(rect) {
   const side = Math.min(Math.abs(Number(rect?.w) || 0), Math.abs(Number(rect?.h) || 0));
-  return clamp(Math.round(side / 5), 6, 80);
+  return clamp(Math.round(side / 2), 15, 200);
 }

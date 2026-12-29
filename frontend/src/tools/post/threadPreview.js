@@ -11,7 +11,7 @@
  * read 2026-11-12; X's public behaviour), and only colours: it never changes the count.
  */
 import {
-  blueskyLinks, blueskyShortUrl, MAX_HANDOFF_FILES, normalizePostTarget, postCharacterCount, postTarget, X_LINK_WEIGHT,
+  blueskyLinks, blueskyShortUrl, handoffThread, MAX_HANDOFF_FILES, normalizePostTarget, postCharacterCount, postTarget, X_LINK_WEIGHT,
   xLinks,
 } from '../../lib/post.js';
 import { fileUrl } from '../../lib/fileUrl.js';
@@ -21,6 +21,23 @@ export const PREVIEW_PICTURES = MAX_HANDOFF_FILES;
 
 /** A picture's shape until its thumbnail says its own. */
 export const DEFAULT_RATIO = 16 / 9;
+
+/**
+ * The posts as the extension would get them, `{ posts, dropped }`, from the composer's
+ * `{ key?, text, files }`. `waits` is the recap picture still to make, `{ key, kind, made }`:
+ * the post with that key says so (`later`, 'map' or 'sheet') in place of the files `made`
+ * before, which it no longer carries.
+ */
+export function previewThread(posts, waits = null) {
+  const at = waits ? posts.findIndex((post) => post.key === waits.key) : -1;
+  if (at < 0) return handoffThread(posts);
+  const files = posts[at].files.filter((path) => !waits.made.includes(path));
+  const [before, own, after] = [posts.slice(0, at), [{ ...posts[at], files }], posts.slice(at + 1)].map((part) => handoffThread(part));
+  return {
+    posts: [...before.posts, { ...(own.posts[0] ?? { text: '', files: [] }), later: waits.kind }, ...after.posts],
+    dropped: before.dropped + own.dropped + after.dropped,
+  };
+}
 
 const VIDEO_FILE = /\.(mp4|webm|mov|m4v|mkv)$/i;
 

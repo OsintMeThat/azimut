@@ -128,11 +128,10 @@ export const konvaBlur = (Konva) => (data, radius) => Konva.Filters.Blur.call({ 
  * dx, dy, w, h, turn }`, `image` laid at (`dx`, `dy`) at `w` × `h`, turned by `turn`, and
  * clipped to the box. `surface` is the picture and the part of it drawn, `{ img,
  * sourceNatural, crop }`. Null when the box is off the picture, or when its pixels cannot be
- * read: the caller then covers the box. Geo Proof and a thread's recap map both hide by it,
- * the map `harder` times as strong.
+ * read: the caller then covers the box. Geo Proof and a thread's recap map both hide by it.
  */
-export function blurredBox(patches, box, surface, harder = 1) {
-  const radius = Math.round(blurRadiusFor(box) * harder);
+export function blurredBox(patches, box, surface) {
+  const radius = blurRadiusFor(box);
   // A turned box still hides the ground it stands on: the patch is read upright and turned
   // back the other way inside the box (`blurPatch`).
   const patch = surface?.img ? blurPatch(box, surface.sourceNatural, surface.crop, radius) : null;

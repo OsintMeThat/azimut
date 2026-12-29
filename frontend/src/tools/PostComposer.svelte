@@ -25,6 +25,7 @@
   import { videoName } from '../lib/proofScene.js';
   import { fileThreadSheet, makeRecapAnimation, makeRecapMap } from './post/threadSheet.js';
   import RecapMap from './post/RecapMap.svelte';
+  import { sheetKey } from '../lib/proofSheet.js';
   import { BACKGROUND_NAMES, mapKind, mapOptions, recapKey, recapPlaces } from '../lib/recapMap.js';
   import { defaultProofTemplate } from '../lib/proofTemplates.js';
   import { postLabel, THREAD_MIN } from './post/postHome.js';
@@ -67,6 +68,7 @@
   import AltTextBox from './post/AltTextBox.svelte';
   import AltTexts from './post/AltTexts.svelte';
   import ThreadPreview from './post/ThreadPreview.svelte';
+  import { previewThread } from './post/threadPreview.js';
   import { altRecord, altSuggestion, readAltRecord, withAltTexts } from '../lib/postAlt.js';
 
   let coordsText = $state('');
@@ -605,7 +607,8 @@
       // draft holds none (null), and its `#video` says the video's title in Media as it did.
       title: '',
       video, order: layout.order, texts: { video: layout.video, place: layout.place }, first: null, extra: [],
-      sheet: null, clip: null, link: false, slides: null, left: [], seconds: null, facts: {}, cut: 0, sheetState: '',
+      // the contact sheet made, with the proofs' pictures it is made of (`sheetKey`)
+      sheet: null, sheetKey: null, clip: null, link: false, slides: null, left: [], seconds: null, facts: {}, cut: 0, sheetState: '',
       // the recap's picture: the proofs sheet, as every thread had before, or the places
       // on a map (`lib/recapMap.js`), its choices (a picture of each scene among them), and
       // the file made when the thread last needed its picture, with the places and choices it
@@ -647,7 +650,9 @@
       texts: { video: layout.video, place: layout.place },
       first: typeof s.first === 'string' ? s.first : null,
       extra: Array.isArray(s.extra) ? s.extra.map((one) => ({ text: String(one?.text ?? '') })) : [],
+      // one kept with no key, by an earlier build, is made again when the thread needs it
       sheet: path(s.sheet),
+      sheetKey: path(s.sheetKey),
       clip: path(s.clip),
       link: s.link === true,
     };
@@ -662,7 +667,7 @@
       posts: [{ role: 'video', body: thread.texts.video }, { role: 'place', body: thread.texts.place }],
       ...(thread.first ? { first: thread.first } : {}),
       ...(thread.extra.length ? { extra: thread.extra.map((one) => ({ text: one.text })) } : {}),
-      ...(thread.sheet ? { sheet: thread.sheet } : {}),
+      ...(thread.sheet ? { sheet: thread.sheet, ...(thread.sheetKey ? { sheetKey: thread.sheetKey } : {}) } : {}),
       ...(thread.recap === 'map' ? { recap: 'map', mapOptions: { ...thread.mapOptions }, ...keptMap() } : {}),
       ...(thread.clip ? { clip: thread.clip } : {}),
       ...(thread.link ? { link: true } : {}),
@@ -785,8 +790,28 @@
   // The recap carries the map and none made is of its places and choices: it is made when the
   // thread needs its picture (Publish, the hand-off, Copy, Download), never on a choice.
   const mapPending = $derived(!!thread?.slides && hasRecap(thread.order) && recapNow() === 'map' && !madeRecap());
-  // …and the proofs sheet it carries, or all in one does, is not filed yet
-  const sheetPending = $derived(!!thread?.slides && !thread.sheet && usesSheet(thread.order, thread.slides.length, recapNow()));
+  // …and the proofs sheet it carries, or all in one does, is not filed yet, or was drawn of
+  // proofs that show something else since: blurred, timed, added
+  const sheetNow = $derived(thread?.slides ? sheetKey(thread.slides) : null);
+  const sheetPending = $derived(!!thread?.slides && !madeSheet() && usesSheet(thread.order, thread.slides.length, recapNow()));
+
+  /** The proofs sheet made of the thread's proofs as they stand, or null. */
+  const madeSheet = () => (thread?.sheet && (!sheetNow || thread.sheetKey === sheetNow) ? thread.sheet : null);
+
+  /** The key of the post the recap's picture goes on: the recap, or all in one. */
+  const recapRole = () => (isAllInOne(thread.order) ? 'all' : 'recap');
+
+  /** The recap pictures made for this thread, as they stand or not. */
+  const madeHere = () => [thread.map, thread.animation, thread.sheet].filter(Boolean);
+
+  // What the recap's post shows in place of its picture until it is made: the 'map', or the
+  // 'sheet' when the one it had is behind its proofs. A thread that went out keeps showing
+  // what it went out with.
+  const recapWaits = $derived.by(() => {
+    if (!mapPending && !(thread?.sheet && thread.sheetState !== 'failed' && needsSheet())) return null;
+    if (liveState === 'posted' && recapFiles()?.some((path) => madeHere().includes(path))) return null;
+    return mapPending ? 'map' : 'sheet';
+  });
 
   /** A choice of the map changed: the recap carries the map made for it, or waits for one. Nothing is filed. */
   function setMapOptions(patch) {
@@ -796,7 +821,7 @@
     // a ground picked is a press for the map
     if ('background' in patch) thread.mapLive = true;
     filming?.abort(AGAIN);
-    if (madeRecap() !== before) layoutThread();
+    if (madeRecap() !== before || mapPending) layoutThread();
   }
 
   /** The recap carries its map animated, or still. */
@@ -894,12 +919,12 @@
 
   /** The files of the post the recap's picture goes on, or null for a thread with no such post. */
   function recapFiles() {
-    const role = isAllInOne(thread.order) ? 'all' : 'recap';
+    const role = recapRole();
     return thread.first === role ? firstMedia : extraTweets.find((one) => one.key === role)?.mediaPaths ?? null;
   }
 
   /** Whether the recap waits for the proofs sheet: not one the analyst gave a picture of their own. */
-  const needsSheet = () => sheetPending && !recapFiles()?.some((path) => path !== thread.map && path !== thread.animation);
+  const needsSheet = () => sheetPending && !recapFiles()?.some((path) => !madeHere().includes(path));
 
   /**
    * The recap's picture a press needs, made first: its map when none made is of its places
@@ -913,7 +938,8 @@
       if (!mapPending) {
         await fileSheetIfShown();
         if (run !== postRun) return false;
-        if (needsSheet()) {
+        // one behind its proofs again, changed while it was drawn, is drawn once more
+        if (needsSheet() && thread.sheetState === 'failed') {
           toast(stopped('proofs sheet'), 'warn', 12000);
           return false;
         }
@@ -961,11 +987,16 @@
     toast(stopped, 'warn', 12000, { label: 'Copy report', onClick: () => copyText(report, { said: 'Report copied' }) });
   }
 
-  /** The animated map made on its own press, to be seen before the thread goes; asked again after a refusal. */
-  async function makeAnimationNow() {
-    if (thread.stillKey) setAnimated(true);
+  /** The recap's picture made on its own press, to be seen before the thread goes. */
+  async function makeRecapNow() {
     await readPlacesAgain();
     await readyRecap((what) => `The ${what} could not be made.`);
+  }
+
+  /** The animated map made so; asked again after a refusal. */
+  async function makeAnimationNow() {
+    if (thread.stillKey) setAnimated(true);
+    await makeRecapNow();
   }
 
   /** The recap's picture, made first when it is to make, downloaded. */
@@ -993,7 +1024,7 @@
       slides: thread.slides ?? [],
       layout: { order: thread.order, recap: body, video: thread.texts.video, place: thread.texts.place },
       common: { mention, source },
-      sheet: thread.sheet,
+      sheet: madeSheet(),
       clip: thread.clip,
       link: thread.link,
       facts: thread.facts,
@@ -1116,7 +1147,7 @@
   // The sheet being filed, `{ run, done }`: a press that needs it waits for the same one.
   let sheetMaking = null;
 
-  /** The contact sheet, drawn and filed once the order shows one and none is filed yet. */
+  /** The contact sheet, drawn and filed once the order shows one and none filed is of its proofs. */
   function fileSheetIfShown() {
     if (!sheetPending) return null;
     if (sheetMaking?.run !== postRun) {
@@ -1132,16 +1163,21 @@
   async function fileSheet() {
     const caseId = caseState.current?.id;
     const run = postRun;
+    const { slides } = thread;
     thread.sheetState = 'making';
     try {
-      const path = await fileThreadSheet(caseId, { video: thread.video, slides: thread.slides });
+      const path = await fileThreadSheet(caseId, { video: thread.video, slides });
       if (run !== postRun || !thread) return;
       thread.sheet = path;
+      thread.sheetKey = sheetKey(slides);
       thread.sheetState = '';
       layoutThread();
     } catch {
       if (run === postRun && thread) thread.sheetState = 'failed';
+      return;
     }
+    await tick();
+    if (altOn) await prefillAlt(run);
   }
 
   /**
@@ -1556,9 +1592,21 @@
   }
 
   async function copyFirst() {
-    await readyWords();
-    await copy(tweet1);
-    await readyRecap((what) => `The post is copied, but the ${what} could not be made.`);
+    await copyPost(thread?.first ?? null, () => tweet1);
+  }
+
+  /** One post's words copied, `words()` read once they are up to date, then the recap's picture made when the post carries it. */
+  async function copyPost(key, words) {
+    const recap = !!thread && key === recapRole();
+    if (thread) await readyWords();
+    await copy(words());
+    if (recap) await readyRecap((what) => `The post is copied, but the ${what} could not be made.`);
+  }
+
+  /** A post after the first copied: the recap where the order puts it, or any other. */
+  function copyExtra(tweet, n) {
+    if (!thread || tweet.key !== recapRole()) return copy(extraTweetText(tweet, n));
+    return copyPost(tweet.key, () => extraTweetText(extraTweets.find((one) => one.key === tweet.key) ?? tweet, n));
   }
 
   // ---- media picker -------------------------------------------------------
@@ -2665,12 +2713,14 @@
   });
 
   function reportAttachmentPaths() {
+    // a recap picture to make again is of proofs that show something else now
+    const behind = recapWaits ? madeHere() : [];
     return [
       proofPng,
       ...firstMedia,
       ...mediaPaths,
       ...extraTweets.flatMap((tweet) => tweet.mediaPaths),
-    ].filter(Boolean);
+    ].filter((path) => path && !behind.includes(path));
   }
 
   async function reportEntities() {
@@ -2765,16 +2815,22 @@
    * app with its own pairing token, so no case file passes through the page.
    */
   function handoffPayload(firstText = tweet1, site = target) {
-    return handoffThread([
-      { text: bidiSafe(firstText, site), files: firstFiles() },
+    return handoffThread(postsNow(firstText, site));
+  }
+
+  /** The posts as they are written, each with its files, and its key in a video thread. */
+  function postsNow(firstText = tweet1, site = target) {
+    return [
+      { key: thread?.first, text: bidiSafe(firstText, site), files: firstFiles() },
       ...(mediaEnabled && mediaType !== 'none'
         ? [{ text: bidiSafe(tweet2Text(), site), files: mediaPaths }]
         : []),
       ...extraTweets.map((tweet, i) => ({
+        key: tweet.key,
         text: bidiSafe(extraTweetText(tweet, i + 3), site),
         files: tweet.mediaPaths,
       })),
-    ]);
+    ];
   }
 
   /**
@@ -2849,12 +2905,13 @@
   // extension would get them, and only while it is shown, with each picture's alt text
   // while the box is on for its ALT badge. A new post opens on Write, a saved one on
   // Preview when it is Posted at opening (`loadDraft`), and nothing of the choice is
-  // kept. A recap map still to make shows the small preview its own column draws.
+  // kept. A recap picture still to make holds its place on its post, a map on the small
+  // preview its own column draws.
   let previewing = $state(false);
   let recapShown = $state(null);
   const previewed = $derived.by(() => {
     if (!previewing) return null;
-    const handed = handoffPayload();
+    const handed = previewThread(postsNow(), recapWaits && { key: recapRole(), kind: recapWaits, made: madeHere() });
     return altOn ? { ...handed, posts: withAltTexts(handed.posts, altRecord(altTexts, altPictures) ?? {}) } : handed;
   });
 
@@ -3520,7 +3577,28 @@
       <div class="col">
         <ThreadPreview bind:open={previewing} posts={previewed?.posts ?? []} dropped={previewed?.dropped ?? 0} {target}
           caseId={caseState.current?.id ?? ''} media={mediaByPath} proofs={caseProofs}
-          recap={mapPending ? (recapShown ?? '') : null} reply={replying ? replyTo : null} />
+          recap={recapShown ?? ''} reply={replying ? replyTo : null} />
+        {#snippet waitingRecap()}
+          <!-- the recap's picture, made when the thread needs it: its map, or its sheet again -->
+          {@const map = recapWaits === 'map'}
+          <div class="media-attach first-media" data-testid={map ? 'recap-map-pending' : 'recap-sheet-pending'}>
+            {#if map ? thread.mapState === 'making' : thread.sheetState === 'making'}
+              <span class="map-making" role="status">
+                <Icon name={map ? 'satellite' : 'proof'} size={13} /> {!map ? 'Making the sheet…' : thread.filming ? 'Making the animated map…' : 'Making the map…'}
+              </span>
+            {:else}
+              <span class="attach-chip" title="{map ? 'Made' : 'Made again'} and filed in Media when you publish, copy or download the thread">
+                <Icon name={map ? 'satellite' : 'proof'} size={12} /> {!map ? 'Proofs sheet' : goesAnimated() ? 'Animated recap map' : 'Recap map'}
+              </span>
+              {#if !map}
+                <button class="btn btn-ghost btn-sm" onclick={makeRecapNow} title="Make the sheet of the proofs as they are now">Make it now</button>
+              {/if}
+              <button class="btn btn-ghost btn-sm" onclick={downloadRecap} title="Make the {map ? 'map' : 'sheet'} and download it">
+                <Icon name="download" size={13} /> Download
+              </button>
+            {/if}
+          </div>
+        {/snippet}
         <!-- the posts as they are written, while the preview is not shown -->
         {#if !previewing}
 
@@ -3550,20 +3628,8 @@
           <!-- The proof is this post's attachment, so it rides on this card the way
                every other post carries its media. Read across the column, the thread
                is what will be published, picture by picture. -->
-          {#if caseState.current && mapPending}
-            <!-- the recap's map, made when the thread needs its picture -->
-            <div class="media-attach first-media" data-testid="recap-map-pending">
-              {#if thread.mapState === 'making'}
-                <span class="map-making" role="status"><Icon name="satellite" size={13} /> {thread.filming ? 'Making the animated map…' : 'Making the map…'}</span>
-              {:else}
-                <span class="attach-chip" title="Made and filed in Media when you publish, copy or download the thread">
-                  <Icon name="satellite" size={12} /> {goesAnimated() ? 'Animated recap map' : 'Recap map'}
-                </span>
-                <button class="btn btn-ghost btn-sm" onclick={downloadRecap} title="Make the map and download it">
-                  <Icon name="download" size={13} /> Download
-                </button>
-              {/if}
-            </div>
+          {#if caseState.current && recapWaits && thread.first === recapRole()}
+            {@render waitingRecap()}
           {:else if caseState.current && !geolocation}
             <!-- its own pictures or video, chosen like any media post's -->
             <div class="media-attach first-media">
@@ -3737,7 +3803,7 @@
               <span class="counter" class:over={targetLength(extraTweetText(tweet, i + 3)) > targetInfo.limit} title={targetInfo.limitHelp}>
                 {targetLength(extraTweetText(tweet, i + 3))}/{targetInfo.limitLabel}
               </span>
-              <button class="btn btn-ghost btn-sm" onclick={() => copy(extraTweetText(tweet, i + 3))} disabled={!extraTweetText(tweet, i + 3)}>
+              <button class="btn btn-ghost btn-sm" onclick={() => copyExtra(tweet, i + 3)} disabled={!extraTweetText(tweet, i + 3)}>
                 <Icon name="copy" size={13} /> Copy
               </button>
               <button class="btn btn-ghost btn-sm danger-hover" onclick={() => removeExtraTweet(tweet.id)} title="Remove post">
@@ -3756,7 +3822,9 @@
                 rows={tweet.mediaType !== 'none' ? 3 : 4}
               ></textarea>
             {/if}
-            {#if tweet.mediaPaths.length || tweet.mediaType !== 'none'}
+            {#if caseState.current && recapWaits && tweet.key === recapRole()}
+              {@render waitingRecap()}
+            {:else if tweet.mediaPaths.length || tweet.mediaType !== 'none'}
               <div class="media-attach">
                 <button class="btn btn-ghost btn-sm" onclick={() => openPicker(tweet.id)}>
                   <Icon name="media" size={13} /> Edit media

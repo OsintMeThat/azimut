@@ -6319,7 +6319,8 @@ line in it, so the width control stays away.
 picture under it through a blur** rather than covering it: what comes out of the
 export is the picture's own pixels made unreadable, not a rectangle laid over
 evidence. It lives in the panel's space like every other mark, so it follows the
-panel's turn, crop and scale. The blur is as strong as the box is big, counted in
+panel's turn, crop and scale. The blur's radius is half the box's short side, so a plate
+boxed tight cannot be guessed, counted in
 the picture's pixels, so it is the same on every screen. Each patch is blurred
 once on a smaller copy and kept (`lib/proofBlur.js`), so an edit elsewhere on the
 page lays it down again rather than blurring it again. The blur reads a margin
@@ -6834,7 +6835,7 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
   only while it is shown, on the thumbnails the case keeps (a picture with none shows
   itself, a video with none shows no picture), and nothing else: a recap map still to
   make shows its column's small preview, with *The map is made when you publish.* under
-  it, and nothing is drawn, made or fetched for it. A post opened while it stands
+  it, a proofs sheet to make again an empty frame saying the same, and nothing is drawn, made or fetched for it. A post opened while it stands
   **Posted** (its card, Open, Back or Forward) opens on Preview, what went out; one
   changed since, a draft, a new post and the home open on Write. The choice follows the
   state at opening and nothing is remembered, so marking a post posted while it is open
@@ -6877,7 +6878,11 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
   their legend. The contact sheet is drawn in the browser from the places'
   saved pictures, 1600 × 900, numbered as `#scenes` numbers the places, and filed in
   Media as made from the video (`POST /cases/{id}/scenes/sheet`; the same picture is
-  one file). A thread holds 21 posts and says how many places it leaves out, and the
+  one file). A sheet is kept with a key of the pictures and times it shows (`sheetKey`):
+  once a proof is blurred, timed or added, its post shows *Proofs sheet* with **Make it
+  now** and **Download** in place of the old one, and it is made again there or on the
+  presses that make the map below, the old file staying in Media. So is the sheet of a
+  draft kept with no key. A thread that is Posted shows the one it went out with. A thread holds 21 posts and says how many places it leaves out, and the
   kind's default template gives its order and words.
 - **The recap picture.** While the thread has a recap, **Recap picture** picks **Map**,
   **With scenes** or **Proofs sheet**. Map is the default when the places stand apart: two
@@ -6929,8 +6934,7 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
     16:9. A place with no picture keeps its dot and its label.
   - **What a proof hides stays hidden.** A blur box, a box or an ellipse filled at half or
     more, a crop and a cut are drawn on that footage as the proof draws them, with Geo
-    Proof's own blur, two and a half times as strong: at its strength in the proof a plate
-    boxed tight can still be guessed (`footage_hides` in `GET /scenes`,
+    Proof's own blur (`footage_hides` in `GET /scenes`,
     `recap/hidden.js`). Where that cannot be done, a filled box free on the page or a file
     replaced since, the place has no picture: never the raw one, nor a frame of the video.
     The animation shows such a place still, since what is hidden moves, and a line under
