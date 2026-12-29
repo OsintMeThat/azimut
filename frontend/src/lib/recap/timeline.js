@@ -95,17 +95,21 @@ export function stageAt({ beats }, index, k = 1) {
   };
 }
 
+/** How far into its moment a passage starts, in seconds: footage often opens a scene on a transition. */
+const LEAD = 0.5;
+
 /**
  * The passage of the video a place plays for `seconds`, `[from, to]`, or null for none:
- * from where its first moment starts, never past where it ends nor past the video's. A
- * passage shorter than its time holds its last frame.
+ * from a little into its first moment, or from its start when it is short, never past where
+ * it ends nor past the video's. A passage shorter than its time holds its last frame.
  */
 export function playedPart(moment, seconds, length = null) {
   if (!Number.isFinite(moment?.start)) return null;
   const last = Number.isFinite(length) && length > 0 ? length : Infinity;
   const whole = Number.isFinite(moment.end) && moment.end > moment.start;
+  const end = Math.min(whole ? moment.end : Infinity, last);
   // an instant at the very end of the video is played up to
-  const from = whole ? moment.start : Math.max(0, Math.min(moment.start, last - seconds));
-  const to = Math.min(from + seconds, whole ? moment.end : Infinity, last);
+  const from = whole ? Math.max(moment.start, Math.min(moment.start + LEAD, end - seconds)) : Math.max(0, Math.min(moment.start, last - seconds));
+  const to = Math.min(from + seconds, end);
   return to - from >= 0.2 ? [from, to] : null;
 }

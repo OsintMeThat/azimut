@@ -6918,9 +6918,9 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
   - **Animated**, off by default, posts the same map as a short video in place of the
     picture: the country with a red dot where the places are and its name, one flight
     down to their ground, the places landing in the video's order, each with a few
-    seconds of its own passage in its picture when the map has its scenes, then the map
-    as it is without it, held two seconds and the last frame of the video
-    (`recap/timeline.js`). It is an MP4 of 1600 × 900 at 30 frames a second with no
+    seconds of its own passage in its picture when the map has its scenes, from half a
+    second in, past the cut a scene often opens on, then the map as it is without it,
+    held two seconds and the last frame of the video (`recap/timeline.js`). It is an MP4 of 1600 × 900 at 30 frames a second with no
     sound, about 14 seconds and never more than 20: past what fits, places land a few
     at a time. The signature, the mark and the credit stand on it all along. Where the
     country is not known, or the map is about as wide as it, it starts on the places'

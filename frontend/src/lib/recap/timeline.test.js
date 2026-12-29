@@ -81,8 +81,10 @@ describe('a moment', () => {
 });
 
 describe('the passage a place plays', () => {
-  it('runs from where its moment starts, never past its end nor the video\'s', () => {
-    expect(playedPart({ start: 18, end: 49 }, 1.8)).toEqual([18, 19.8]);
+  it('runs from half a second into its moment, past the cut it opens on, never past its end nor the video\'s', () => {
+    expect(playedPart({ start: 18, end: 49 }, 1.8)).toEqual([18.5, 20.3]);
+    // less in when there is less to spare, and from its start when it is short
+    expect(playedPart({ start: 18, end: 20 }, 1.8).map((one) => one.toFixed(3))).toEqual(['18.200', '20.000']);
     expect(playedPart({ start: 18, end: 19 }, 1.8)).toEqual([18, 19]);
     expect(playedPart({ start: 18, end: 49 }, 1.8, 19)).toEqual([18, 19]);
   });

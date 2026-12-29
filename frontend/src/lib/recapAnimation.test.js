@@ -43,7 +43,7 @@ describe('the animation', () => {
     for (const { tween } of beats) if (tween) { expect(tween[0]).toBe(at); at += tween[1]; }
     expect(sent.tweens).toHaveLength(at);
     const clips = beats.flatMap((one) => one.clips ?? []);
-    expect(clips.map((one) => [one.src, one.start])).toEqual([['media/convoy.mp4', 18], ['media/convoy.mp4', 60], ['media/convoy.mp4', 70]]);
+    expect(clips.map((one) => [one.src, one.start])).toEqual([['media/convoy.mp4', 18.5], ['media/convoy.mp4', 60], ['media/convoy.mp4', 70]]);
     // a passage never runs past its moment nor its beat
     expect(clips[1].end).toBe(61);
     expect(clips[0].end - clips[0].start).toBeLessThanOrEqual(beats[2].seconds + 1e-9);
