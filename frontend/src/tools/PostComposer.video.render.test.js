@@ -696,11 +696,6 @@ describe('the recap map', () => {
     expect(pendingMap()).not.toBeNull();
     await pickSheet();
     expect(radios('Recap picture').find((one) => one.getAttribute('aria-checked') === 'true').textContent).toBe('Proofs sheet');
-    // the draft of a thread that carries the sheet keeps no map
-    await saved();
-    const state = draftWrites().at(-1)[1].state;
-    expect(state).toMatchObject({ sheet: SHEET, firstMedia: [SHEET] });
-    expect(['recap', 'map', 'mapKey', 'mapOptions'].filter((key) => key in state)).toEqual([]);
   });
 
   it('takes the scenes of places too close for a map', async () => {
@@ -869,6 +864,24 @@ describe('the recap is of the places as the case holds them', () => {
     await settle();
     expect(sheets.make).not.toHaveBeenCalled();
     expect(sent()[0].files).toEqual([SHEET]);
+  });
+
+  it('keeps no map in the draft of a thread that carries the sheet', async () => {
+    await startFromGallery();
+    clipboard();
+    await copyAll();
+    await saved();
+    expect(draftWrites().at(-1)[1].state).toMatchObject({ recap: 'map', map: MAP, firstMedia: [MAP] });
+    await pickSheet();
+    await saved();
+    const state = draftWrites().at(-1)[1].state;
+    expect(state).toMatchObject({ sheet: SHEET, firstMedia: [SHEET] });
+    expect(['recap', 'map', 'mapKey', 'mapOptions'].filter((key) => key in state)).toEqual([]);
+    // the map picked again is the one made
+    button(recapPicture(), 'Map').click();
+    await copyAll();
+    expect(recapPicturePath()).toContain(encodeURIComponent('recap map'));
+    expect(sheets.make).toHaveBeenCalledTimes(1);
   });
 
   it('waits for the proofs sheet picked while the map is made, and stops when it could not be made', async () => {
