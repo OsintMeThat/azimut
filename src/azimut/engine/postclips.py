@@ -27,7 +27,10 @@ ffmpeg runs at a time, however many cuts are asked for.
 **The contact sheet** (`file_sheet`) is drawn in the browser from the proofs' saved
 pictures (frontend `lib/proofSheet.js`) and filed here in Media, made from its video as
 a clip is. The same picture filed twice is one file. **The recap map** (frontend
-`lib/recapMap.js`, the places on a map) is filed the same way, as a picture of its own.
+`lib/recapMap.js`, the places on a map) is filed the same way, as a picture of its own,
+and so is **the animated map** (`lib/recapAnimation.js`), the same map as a short video:
+its frames are drawn in the browser and made into an MP4 as a Map plate's are
+(`mapplates.sequence_mp4`).
 """
 
 from __future__ import annotations
@@ -90,8 +93,10 @@ NO_FFMPEG = "cutting a clip needs ffmpeg; the release binaries bring it, a pip i
 SHEET_OP = "sheet"
 #: The recap map, filed as the sheet is, under the same bounds.
 MAP_OP = "map"
+#: The recap map as a video.
+ANIMATION_OP = "animated-map"
 #: What each recap picture is called after its video's name in Media.
-RECAP_WORDS = {SHEET_OP: "contact sheet", MAP_OP: "recap map"}
+RECAP_WORDS = {SHEET_OP: "contact sheet", MAP_OP: "recap map", ANIMATION_OP: "animated map"}
 SHEET_MAX_BYTES = 2_000_000
 SHEET_MAX_SIDE = 3200
 SHEET_FORMATS = {"JPEG": ".jpg", "PNG": ".png"}
@@ -373,16 +378,32 @@ def file_sheet(case: Case, video: str, data: bytes, op: str = SHEET_OP) -> dict[
     """File a video thread's recap picture in Media, its contact sheet or (``op`` "map")
     its recap map, named after the video and made from it. Answers its path, the one
     already in the case when the same picture was filed."""
-    words = RECAP_WORDS[op]
+    made_from(case, video)
+    return _file_recap(case, video, data, op, _sheet_picture(data, RECAP_WORDS[op]))
+
+
+def file_animation(case: Case, video: str, data: bytes) -> dict[str, Any]:
+    """File a video thread's animated map in Media, an MP4 made here from the pictures the
+    browser drew (`mapplates.sequence_mp4`), as its recap map is filed."""
+    return _file_recap(case, video, data, ANIMATION_OP, ".mp4")
+
+
+def made_from(case: Case, video: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The entity and the Media item of the video a recap is made from; `BadClip` for
+    anything but a video of the case."""
     entity = case.find_entity(attr="path", value=video)
     items = case.media_items_by_paths([video]) if entity and entity.get("type") == "media" else []
-    if not items or items[0].get("kind") != "video":
+    if entity is None or not items or items[0].get("kind") != "video":
         raise BadClip("that file is not a video of the case")
-    suffix = _sheet_picture(data, words)
-    title = f"{scene_engine.file_title(items[0], video)} {words}"
+    return entity, items[0]
+
+
+def _file_recap(case: Case, video: str, data: bytes, op: str, suffix: str) -> dict[str, Any]:
+    entity, item = made_from(case, video)
+    title = f"{scene_engine.file_title(item, video)} {RECAP_WORDS[op]}"
     source = {
         "type": SOURCE_TYPE, "op": op, "from": video,
-        "from_sha256": (entity or {}).get("attrs", {}).get("sha256"), "at": _now(),
+        "from_sha256": entity.get("attrs", {}).get("sha256"), "at": _now(),
     }
     temporary = case.subdir("media") / f".{op}-{uuid.uuid4().hex}{suffix}"
     try:

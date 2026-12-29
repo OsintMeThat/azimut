@@ -391,19 +391,33 @@ def test_a_beat_runs_its_clips_in_their_boxes_with_the_sound_asked_for(tmp_path)
     # each clip is seeked and cut to its part
     at = command.index(str(tmp_path / "a.mp4"))
     assert command[at - 5:at] == ["-ss", "2.000", "-t", "5.000", "-i"]
-    assert "scale=320:180:force_original_aspect_ratio=decrease" in graph
+    assert "scale=320:180:force_original_aspect_ratio=decrease:" in graph
     assert "overlay=x=100+(320-w)/2:y=50+(180-h)/2" in graph
-    assert "force_original_aspect_ratio=increase,crop=200:200" in graph
+    assert f"force_original_aspect_ratio=increase:{mapplates.IN_COLOURS},crop=200:200" in graph
     # what stands over the clips is laid last, on the whole frame
-    assert "[4:v]tpad=stop_mode=clone:stop_duration=5.000[o]" in graph and "[b2][o]overlay=0:0[b3]" in graph
+    assert f"[4:v]scale={mapplates.IN_COLOURS},format=yuva420p,tpad=stop_mode=clone:stop_duration=5.000[o]" in graph
+    assert "[b2][o]overlay=0:0[b3]" in graph
     # the frame is decoded once and held for the beat, its sides made even
-    assert graph.startswith(f"[0:v]tpad=stop_mode=clone:stop_duration=5.000,{mapplates.EVEN_SIDES},setsar=1[b0]")
+    assert graph.startswith(f"[0:v]scale={mapplates.IN_COLOURS},format=yuv420p,tpad=stop_mode=clone:stop_duration=5.000,{mapplates.EVEN_SIDES},setsar=1[b0]")
     assert "-loop" not in command
     # only the clip asked to sound is heard, padded to the beat
     assert "[2:a]volume=0.50" in graph and "[3:a]" not in graph and "apad=whole_dur=5.000[a]" in graph
     assert command[command.index("-map", command.index("[v]") - 2) + 1:][:3] == ["[v]", "-map", "[a]"]
     silent = mapplates.beat_command("ffmpeg", tmp_path / "f.png", 2, [], None, tmp_path / "s.mp4")
-    assert "1:a" in silent and "[b0]format=yuv420p[v]" in silent[silent.index("-filter_complex") + 1]
+    assert "1:a" in silent and f"[b0]format=yuv420p,{mapplates.SAY_COLOURS}[v]" in silent[silent.index("-filter_complex") + 1]
+
+
+def test_a_muted_video_carries_no_sound_track_at_all(tmp_path):
+    clip = mapplates.ClipOut(src="media/a.mp4", start=2, end=4, box=(100, 50, 320, 180), sound=True)
+    beat = mapplates.beat_command("ffmpeg", tmp_path / "f.jpg", 2, [(clip, tmp_path / "a.mp4", True)], tmp_path / "o.png",
+                                  tmp_path / "b.mp4", mute=True)
+    tween = mapplates.tween_command("ffmpeg", tmp_path / "t%04d.jpg", 0, 12, tmp_path / "w.mp4", mute=True)
+    for command in (beat, tween):
+        assert "aac" not in command and not any("anullsrc" in arg or ":a]" in arg for arg in command)
+        assert command.count("-map") == 1
+    # the clip and what stands over it are the inputs right after the frame
+    graph = beat[beat.index("-filter_complex") + 1]
+    assert "[1:v]fps=30" in graph and "[2:v]scale=" in graph
 
 
 @pytest.mark.parametrize(("raw", "frames", "overs"), [
@@ -591,6 +605,9 @@ def test_a_transition_plays_its_frames_before_its_beat_holds(tmp_path):
     # encoded as a beat is, so the two join as they are
     assert command[command.index("-r") + 1] == str(mapplates.VIDEO_FPS) and "aac" in command
     assert mapplates.TWEEN_FPS == mapplates.VIDEO_FPS
+    # never a hair past its own frames, which would show the next transition's first one
+    uneven = mapplates.tween_command("ffmpeg", tmp_path / "t%04d.png", 0, 20, tmp_path / "w.mp4")
+    assert uneven[uneven.index("-t") + 1] == "0.666"
     beats = mapplates.read_beats(json.dumps([{"seconds": 1}, {"seconds": 1, "tween": [0, 16]}]), 2, 0, 16)
     assert beats[1].tween == (0, 16)
     with pytest.raises(mapplates.ExportError):
@@ -840,6 +857,44 @@ def test_a_beat_holds_its_frame_under_its_clip_and_what_stands_over_it(tmp_path)
     stream = json.loads(probe.stdout)["streams"][0]
     # held its whole second and a half past the clip's one, at 30 a second, its sides made even
     assert (stream["width"], stream["height"], int(stream["nb_read_frames"])) == (320, 240, 45)
+
+
+@pytest.mark.skipif(not ffmpeg.ffmpeg_available(), reason="no ffmpeg on this machine")
+def test_a_clip_and_the_page_round_it_keep_the_same_colours(tmp_path):
+    """A picture and a clip of one red, one written as a JPEG and one as an HD video: the
+    same red in the video, or a clip's colours shift where it starts and where it ends."""
+    import subprocess
+
+    exe = ffmpeg.ffmpeg_exe()
+    red = (232, 53, 43)
+    clip_file = tmp_path / "clip.mp4"
+    subprocess.run([exe, "-v", "error", "-f", "lavfi", "-i", "color=c=0xe8352b:s=320x180:r=30:d=1",
+                    "-vf", f"scale={mapplates.IN_COLOURS},format=yuv420p,{mapplates.SAY_COLOURS}", str(clip_file)], check=True, timeout=60)
+    kept = mapplates.Kept()
+    for series, count in (("frames", 1), ("tweens", 20)):
+        for index in range(count):
+            path, _ = mapplates.keep_frame(png((640, 360), red, fmt="JPEG"), tmp_path / f"{series[0]}{index:04d}", size=(640, 360))
+            getattr(kept, series).append(path)
+    beats = mapplates.read_beats(json.dumps([{
+        "seconds": 1, "tween": [0, 20], "clips": [{"src": "media/clip.mp4", "start": 0, "end": 1, "box": [160, 90, 320, 180]}],
+    }]), 1, 0, 20)
+    made = tmp_path / "made.mp4"
+    made.write_bytes(mapplates.sequence_mp4(tmp_path, beats, {"media/clip.mp4": clip_file}, kept, mute=True))
+    subprocess.run([exe, "-v", "error", "-i", str(made), str(tmp_path / "out%03d.png")], check=True, timeout=60)
+    shown = sorted(tmp_path.glob("out*.png"))
+    # every frame of the transition, then the second it holds, and not one more
+    assert len(shown) == 50
+    with Image.open(shown[5]) as tween, Image.open(shown[35]) as beat:
+        seen = [tween.convert("RGB").getpixel((40, 40)), beat.convert("RGB").getpixel((40, 40)), beat.convert("RGB").getpixel((320, 180))]
+    for colour in seen:
+        assert all(abs(one - want) <= 8 for one, want in zip(colour, red)), seen
+    tracks = subprocess.run([ffmpeg.ffprobe_exe(), "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(made)],
+                            check=True, capture_output=True, text=True, timeout=60)
+    assert tracks.stdout.split() == ["video"]
+    # written as one, however many pieces it is made of: a picture drawn anew at each blinks on a flat colour
+    kinds = subprocess.run([ffmpeg.ffprobe_exe(), "-v", "error", "-show_entries", "frame=pict_type", "-of", "csv=p=0", str(made)],
+                           check=True, capture_output=True, text=True, timeout=60)
+    assert kinds.stdout.count("I") == 1
 
 
 def test_every_ffmpeg_line_holds_its_threads_and_evens_the_sides(tmp_path):

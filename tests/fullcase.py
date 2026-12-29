@@ -112,6 +112,7 @@ class FullCase:
     thread_draft: str = ""  # a video thread: made from its video, naming its contact sheet and clip
     thread_sheet: str = ""  # that sheet, a picture filed in Media
     thread_map: str = ""  # its recap map, a picture filed in Media the same way
+    thread_animation: str = ""  # that map animated, a video filed beside it
     note_id: str = ""
     note: str = ""  # its case-relative path
     note_edition: str = ""  # the folder keeping the public text its HTML export printed
@@ -615,19 +616,20 @@ def build_full_case(
 
     # -- a video thread: the proof's places, on its contact sheet, then its clip --------
     # The full case holds no video, so the pictures stand in for the video and the sheet
-    # and the recap map the thread files (`api/postclips.file_sheet`).
+    # and the recap map the thread files (`api/postclips.file_sheet`), animated or not.
     full.thread_sheet = upload("thread-sheet.png", _png(color=(20, 23, 28), size=(64, 36)))
     full.thread_map = upload("thread-map.png", _png(color=(40, 70, 40), size=(64, 36)))
+    full.thread_animation = upload("thread-animation.png", _png(color=(40, 70, 90), size=(64, 36)))
     thread = client.post(
         f"/api/cases/{case_id}/drafts",
         json={
             "title": "Video thread draft",
             "state": {
                 "kind": "video", "video": full.piece, "order": ["recap", "video", "places"], "sheet": full.thread_sheet, "clip": full.post_clip,
-                "title": "Convoy at dawn", "recap": "map", "map": full.thread_map,
+                "title": "Convoy at dawn", "recap": "map", "map": full.thread_map, "animated": True, "animation": full.thread_animation,
                 "mapOptions": {"background": "satellite", "line": True, "signature": False, "mark": False},
                 "posts": [{"role": "video", "body": "Source: #source"}, {"role": "place", "body": "#description"}],
-                "tweet1": "1. Convoy proof", "firstMedia": [full.thread_map], "firstMediaType": "images",
+                "tweet1": "1. Convoy proof", "firstMedia": [full.thread_animation], "firstMediaType": "video",
                 "mediaEnabled": False, "mediaType": "none", "first": "recap",
                 "extraTweets": [
                     {"text": "", "mediaPaths": [full.post_clip], "mediaType": "video", "key": "video"},

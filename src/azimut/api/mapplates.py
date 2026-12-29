@@ -387,10 +387,11 @@ def _gif_frames(paths: list[Path], size: tuple[int, int]) -> list[Any]:
                                                   max_pixels=mapplates.MAX_FRAME_PIXELS), size) for path in paths]
 
 
-async def _played(case: Case, stage: Staged, format: str, interval: int, beats: str) -> bytes:
+async def _played(case: Case, stage: Staged, format: str, interval: int, beats: str, *, mute: bool = False) -> bytes:
     """A GIF or an MP4 of a played plate, from the pictures already kept on disk for it.
 
-    A GIF holds its frames in 255 colours; an MP4 is made by ffmpeg from the disk.
+    A GIF holds its frames in 255 colours; an MP4 is made by ffmpeg from the disk, with
+    no sound track when `mute`.
     """
     kept = stage.kept
     if not (1 if beats else 2) <= len(kept.frames) <= mapplates.MAX_FRAMES:
@@ -405,7 +406,18 @@ async def _played(case: Case, stage: Staged, format: str, interval: int, beats: 
     if sequence is None:
         return await run_in_threadpool(mapplates.mp4_bytes, kept.frames, interval)
     files = clip_files(case, sequence)
-    return await run_in_threadpool(mapplates.sequence_mp4, stage.root, sequence, files, kept)
+    return await run_in_threadpool(mapplates.sequence_mp4, stage.root, sequence, files, kept, mute=mute)
+
+
+async def staged_video(case: Case, staged: str, beats: str) -> bytes:
+    """A silent MP4 of `beats`, from the pictures staged for it, for what else plays them: a
+    thread's recap map (`api/postclips.file_animation`). The pictures go once it is made."""
+    stage = _staged_for(case.id, staged)
+    async with stage.lock:
+        try:
+            return await _played(case, stage, "mp4", 900, beats, mute=True)
+        finally:
+            _let_go(staged)
 
 
 def plate_spec(name: str) -> str:

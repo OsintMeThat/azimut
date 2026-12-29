@@ -485,6 +485,67 @@ def test_a_recap_map_is_filed_in_media_made_from_its_video_as_the_sheet_is(clien
     assert len([one for one in case.list_media_items() if "recap map" in one["path"]]) == 1
 
 
+def _stage(client, cid, series, pictures, staged=""):
+    res = client.post(
+        f"/api/cases/{cid}/map-plates/export/pictures",
+        files=[("pictures", (f"{n}.jpg", io.BytesIO(one), "image/jpeg")) for n, one in enumerate(pictures)],
+        data={"series": series, **({"staged": staged} if staged else {})},
+    )
+    assert res.status_code == 200, res.text
+    return res.json()["staged"]
+
+
+def _animate(client, cid, video, staged, beats):
+    return client.post(f"/api/cases/{cid}/scenes/animation", data={"video": video, "staged": staged, "beats": json.dumps(beats)})
+
+
+@needs_ffmpeg
+def test_an_animated_map_is_made_with_no_sound_and_filed_beside_the_recap_map(client, tmp_path):
+    cid = _case(client)
+    video = _video(client, cid, tmp_path, "convoy.mp4", sound=True)
+    frame = _sheet_bytes(size=(320, 180))
+    staged = _stage(client, cid, "tweens", [frame] * 6, _stage(client, cid, "frames", [frame] * 2))
+
+    res = _animate(client, cid, video, staged, [
+        {"seconds": 0.5, "tween": [0, 6]},
+        {"seconds": 1, "clips": [{"src": video, "start": 1, "end": 2, "box": [20, 20, 64, 48], "fit": "cover"}]},
+    ])
+
+    assert res.status_code == 200, res.text
+    path = res.json()["path"]
+    assert path == "media/convoy animated map.mp4"
+    case = Case.open(cid)
+    item = media_engine.read_item(case, path)
+    assert (item["kind"], item["source"]["op"], item["source"]["from"]) == ("video", "animated-map", video)
+    # made from its video, as the recap map is, and never the clip a scene keeps for its post
+    assert not clip_engine._cut_from(item, video, 1.0, 2.0)
+    duration, stream, audio = _probe(cid, path)
+    assert (stream["width"], stream["height"], audio) == (320, 180, [])
+    assert abs(duration - 1.7) < 0.05
+    # its pictures went with it
+    assert _animate(client, cid, video, staged, [{"seconds": 1}]).status_code == 404
+
+
+@needs_ffmpeg
+def test_an_animated_map_says_why_it_cannot_be_made_and_files_nothing(client, tmp_path, monkeypatch):
+    cid = _case(client)
+    video = _video(client, cid, tmp_path, "convoy.mp4")
+    photo = _upload_png(client, cid)
+    frame = _sheet_bytes(size=(320, 180))
+    one = [{"seconds": 1}]
+
+    refused = _animate(client, cid, photo, _stage(client, cid, "frames", [frame]), one)
+    assert refused.status_code == 422 and "not a video of the case" in refused.json()["detail"]
+    gone = _animate(client, cid, video, _stage(client, cid, "frames", [frame]), [
+        {"seconds": 1, "clips": [{"src": "media/gone.mp4", "start": 0, "end": 1, "box": [0, 0, 64, 48]}]},
+    ])
+    assert gone.status_code == 422 and gone.json()["detail"] == "the video gone.mp4 is no longer in the case"
+    monkeypatch.setattr(ffmpeg_engine, "ffmpeg_path", lambda: None)
+    bare = _animate(client, cid, video, _stage(client, cid, "frames", [frame]), one)
+    assert bare.status_code == 422 and "needs ffmpeg" in bare.json()["detail"]
+    assert not [one for one in Case.open(cid).list_media_items() if "animated" in one["path"]]
+
+
 def test_progress_reads_microseconds_off_either_key():
     assert clip_engine._progress_at("out_time_us=1500000\n") == 1.5
     assert clip_engine._progress_at("out_time_ms=2000000") == 2.0
