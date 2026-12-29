@@ -6319,7 +6319,8 @@ line in it, so the width control stays away.
 picture under it through a blur** rather than covering it: what comes out of the
 export is the picture's own pixels made unreadable, not a rectangle laid over
 evidence. It lives in the panel's space like every other mark, so it follows the
-panel's turn, crop and scale. The blur is as strong as the box is big, counted in
+panel's turn, crop and scale. The blur's radius is half the box's short side, so a plate
+boxed tight cannot be guessed, counted in
 the picture's pixels, so it is the same on every screen. Each patch is blurred
 once on a smaller copy and kept (`lib/proofBlur.js`), so an edit elsewhere on the
 page lays it down again rather than blurring it again. The blur reads a margin
@@ -6929,8 +6930,7 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
     16:9. A place with no picture keeps its dot and its label.
   - **What a proof hides stays hidden.** A blur box, a box or an ellipse filled at half or
     more, a crop and a cut are drawn on that footage as the proof draws them, with Geo
-    Proof's own blur, two and a half times as strong: at its strength in the proof a plate
-    boxed tight can still be guessed (`footage_hides` in `GET /scenes`,
+    Proof's own blur (`footage_hides` in `GET /scenes`,
     `recap/hidden.js`). Where that cannot be done, a filled box free on the page or a file
     replaced since, the place has no picture: never the raw one, nor a frame of the video.
     The animation shows such a place still, since what is hidden moves, and a line under
