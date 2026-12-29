@@ -42,16 +42,21 @@ export function groundTiles(view, width, height, { frame = PAGE, maxZoom = MAX_T
   return { zoom, scale: per, tiles };
 }
 
-/** A tile of the app's tile route, decoded, or null where there is none. */
-export async function loadAppTile(provider, { x, y, z }) {
-  const res = await fetch(`/api/tiles/${encodeURIComponent(provider)}/${z}/${x}/${y}`);
+/** Throws once `signal` was told to stop. */
+export function heed(signal) {
+  if (signal?.aborted) throw new DOMException('the making was stopped', 'AbortError');
+}
+
+/** A tile of the app's tile route, decoded, or null where there is none. `signal` lets go of it. */
+export async function loadAppTile(provider, { x, y, z }, { signal } = {}) {
+  const res = await fetch(`/api/tiles/${encodeURIComponent(provider)}/${z}/${x}/${y}`, { signal });
   if (!res.ok || res.status === 204) return null;
   return createImageBitmap(await res.blob());
 }
 
 /** Whether the app's tile route holds a tile of its own there, rather than a parent magnified. */
-export async function hasAppTile(provider, { x, y, z }) {
-  const res = await fetch(`/api/tiles/${encodeURIComponent(provider)}/${z}/${x}/${y}?climb=false`);
+export async function hasAppTile(provider, { x, y, z }, { signal } = {}) {
+  const res = await fetch(`/api/tiles/${encodeURIComponent(provider)}/${z}/${x}/${y}?climb=false`, { signal });
   return res.ok && res.status !== 204;
 }
 
@@ -60,12 +65,13 @@ export async function hasAppTile(provider, { x, y, z }) {
  * `MAX_TILE_ZOOM` down: the imagery ends a level or two short in empty country, where
  * the tile route magnifies what stands above it.
  */
-export async function groundDepth([lon, lat], background, hasTile) {
+export async function groundDepth([lon, lat], background, hasTile, signal = undefined) {
   for (let zoom = MAX_TILE_ZOOM; zoom > MIN_DEPTH; zoom -= 1) {
     const [x, y] = toWorld([lon, lat], zoom - 1);
     const count = 2 ** zoom;
     const tile = { x: ((Math.floor(x / 256) % count) + count) % count, y: Math.min(count - 1, Math.max(0, Math.floor(y / 256))), z: zoom };
-    if (await hasTile(BACKGROUNDS[background] ?? BACKGROUNDS.satellite, tile)) return zoom;
+    heed(signal);
+    if (await hasTile(BACKGROUNDS[background] ?? BACKGROUNDS.satellite, tile, { signal })) return zoom;
   }
   return MIN_DEPTH;
 }
@@ -142,10 +148,10 @@ export function calmGround(ctx, background, width, height, makeCanvas = defaultC
  * The ground of `view` on a canvas of `width` × `height`: its tiles laid side by side, a
  * few asked at a time, or a plain ground when `loadTile` is null. A tile that does not
  * come leaves the plain ground showing there. Answers the canvas, how many tiles were
- * asked and how many were missing.
+ * asked and how many were missing. `signal` stops it at the next tile, the ones asked let go.
  */
 export async function drawGround(view, background, width, height, {
-  loadTile = null, makeCanvas = defaultCanvas, frame = PAGE, maxZoom = MAX_TILE_ZOOM,
+  loadTile = null, makeCanvas = defaultCanvas, frame = PAGE, maxZoom = MAX_TILE_ZOOM, signal = undefined,
 } = {}) {
   const canvas = makeCanvas(width, height);
   const ctx = canvas.getContext('2d');
@@ -157,14 +163,16 @@ export async function drawGround(view, background, width, height, {
   let next = 0;
   const work = async () => {
     while (next < tiles.length) {
+      heed(signal);
       const tile = tiles[next];
       next += 1;
       let picture = null;
       try {
-        picture = await loadTile(BACKGROUNDS[background] ?? BACKGROUNDS.satellite, tile);
+        picture = await loadTile(BACKGROUNDS[background] ?? BACKGROUNDS.satellite, tile, { signal });
       } catch {
         picture = null;
       }
+      heed(signal);
       if (!picture) {
         missing += 1;
         continue;

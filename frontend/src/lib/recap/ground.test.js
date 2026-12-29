@@ -47,9 +47,9 @@ describe('how deep the imagery goes', () => {
     vi.stubGlobal('fetch', fetchSpy);
     expect(await hasAppTile('osm', { x: 1, y: 2, z: 19 })).toBe(false);
     expect(await hasAppTile('osm', { x: 1, y: 2, z: 18 })).toBe(true);
-    expect(fetchSpy).toHaveBeenLastCalledWith('/api/tiles/osm/18/1/2?climb=false');
+    expect(fetchSpy.mock.calls.at(-1)[0]).toBe('/api/tiles/osm/18/1/2?climb=false');
     expect(await loadAppTile('osm', { x: 1, y: 2, z: 19 })).toBeNull();
-    expect(fetchSpy).toHaveBeenLastCalledWith('/api/tiles/osm/19/1/2');
+    expect(fetchSpy.mock.calls.at(-1)[0]).toBe('/api/tiles/osm/19/1/2');
   });
 });
 

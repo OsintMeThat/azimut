@@ -108,11 +108,46 @@ describe('what stops it', () => {
   });
 
   it('is the press on Stop, at the next frame, and a video that cannot be read', async () => {
-    let checks = 0;
-    const check = () => { checks += 1; if (checks > 10) throw new DOMException('stopped', 'AbortError'); };
-    await expect(make(SCENES, { check })).rejects.toThrow('stopped');
-    expect(checks).toBe(11);
+    const stop = new AbortController();
+    const sent = [];
+    const pictures = { add: async (series) => { sent.push(series); if (sent.length === 10) stop.abort(); }, count: () => 0 };
+    await expect(make(SCENES, { signal: stop.signal, pictures })).rejects.toThrow('stopped');
+    expect(sent).toHaveLength(10);
     await expect(make(SCENES, { frame: async () => { throw new Error('404'); } })).rejects.toThrow('the video could not be read (404)');
+  });
+});
+
+describe('Stop pressed while the tiles load', () => {
+  /** Pressed at the `at`th tile asked, on tiles that take a while: how many were asked after it, and what became of them. */
+  async function stopAt(at) {
+    const stop = new AbortController();
+    const [asked, letGo] = [[], []];
+    const loadTile = (_provider, tile, { signal }) => new Promise((resolve, reject) => {
+      asked.push(tile);
+      signal.addEventListener('abort', () => { letGo.push(tile); reject(signal.reason); });
+      if (asked.length === at) stop.abort();
+      else setTimeout(() => resolve({ close() {} }), 1);
+    });
+    await expect(make({ background: 'satellite' }, { signal: stop.signal, loadTile })).rejects.toThrow('stopped');
+    return { after: asked.length - at, letGo: letGo.length };
+  }
+
+  it('is heard at the next one, in the map\'s own ground and on the way down, those waiting let go', async () => {
+    const still = await drawRecapMap(PLACES, { background: 'satellite' }, { world, makeCanvas: recorder().makeCanvas, loadTile: async () => ({ close() {} }) });
+    for (const at of [7, still.asked + 9]) {
+      const { after, letGo } = await stopAt(at);
+      expect(after).toBe(0);
+      expect(letGo).toBeGreaterThan(0);
+    }
+  });
+
+  it('is heard while it looks how deep the imagery goes', async () => {
+    const stop = new AbortController();
+    let looked = 0;
+    const hasTile = async () => { looked += 1; stop.abort(); return false; };
+    const close = PLACES.map((one, i) => ({ ...one, lat: 15.9 + i * 0.0006, lon: 45.17 }));
+    await expect(make({ background: 'satellite' }, { signal: stop.signal, hasTile }, close)).rejects.toThrow('stopped');
+    expect(looked).toBe(1);
   });
 });
 

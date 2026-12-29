@@ -10,13 +10,14 @@
 import { api } from '../../lib/api.js';
 import { loadImage } from '../../lib/composer.js';
 import { myLogoUrl } from '../../lib/myLogo.js';
-import { plateExport } from '../../lib/plate/exportRun.svelte.js';
 import { buildProofSheet } from '../../lib/proofSheet.js';
 import { defaultProofTemplate } from '../../lib/proofTemplates.js';
 import { footageLoader } from '../../lib/recap/footage.js';
+import { heed } from '../../lib/recap/ground.js';
 import { loadType } from '../../lib/recap/type.js';
 import { buildRecapMap, hasAppTile, loadAppTile, mapKind, recapPlaces, recapTowns } from '../../lib/recapMap.js';
 import { prefs, templatesState } from '../../lib/state.svelte.js';
+import { videoTurn } from '../../lib/videoTurn.js';
 
 /** Draw and file the sheet of `slides`, made from `video`. Answers its case path. */
 export async function fileThreadSheet(caseId, { video, slides = [] }, { build = buildProofSheet, post = api.post } = {}) {
@@ -92,37 +93,36 @@ async function fileAnimation(caseId, { video, staged, beats, signal }, post) {
  * `video`, which runs `seconds`. Answers its case path.
  *
  * `say(words, done, total)` is told what it is doing, and `signal` stops it: nothing is
- * filed then, and the pictures sent so far are let go. One at a time on the machine: a
- * Map plate being exported is waited for. Throws, in words the composer can show, where
- * the still it stands for would be refused, with no ffmpeg, or when the video cannot be read.
+ * filed then, and the pictures sent so far are let go. One video at a time on the machine:
+ * a Map plate being played out is waited for (`lib/videoTurn.js`). Throws, in words the
+ * composer can show, where the still it stands for would be refused, with no ffmpeg, or
+ * when the video cannot be read.
  */
 export async function makeRecapAnimation(caseId, { video, slides, options, seconds = null }, { say = () => {}, signal = undefined } = {}, {
   animate = null, post = api.post, get = api.get, del = api.del, loadTile = loadAppTile, hasTile = hasAppTile, signing = recapSigning,
-  loadPicture = footageLoader(caseId, video), pause = () => new Promise((resolve) => setTimeout(resolve, 500)),
+  loadPicture = footageLoader(caseId, video),
 } = {}) {
-  const check = () => { if (signal?.aborted) throw new DOMException('the animation was stopped', 'AbortError'); };
   const places = recapPlaces(slides);
   if (!mapKind(places, options)) throw new Error('these places have no map');
   const ffmpeg = await get('/api/settings/ffmpeg').catch(() => null);
   if (ffmpeg?.available === false) throw new Error(NO_FFMPEG);
-  while (plateExport.running) {
-    say('Waiting for the Map plate export…');
-    await pause();
-    check();
-  }
-  const [{ animateRecapMap }, { stagedPictures }] = await Promise.all([
-    animate ? { animateRecapMap: animate } : import('../../lib/recapAnimation.js'), import('../../lib/plate/exportPlate.js'),
-  ]);
-  const [signed, towns] = await Promise.all([signing(), recapTowns(places, get).catch(() => null)]);
-  check();
-  const pictures = stagedPictures(caseId, { signal, post, del });
+  const over = await videoTurn({ signal, waiting: () => say('Waiting for the Map plate export…') });
+  let pictures = null;
   try {
+    const [{ animateRecapMap }, { stagedPictures }] = await Promise.all([
+      animate ? { animateRecapMap: animate } : import('../../lib/recapAnimation.js'), import('../../lib/plate/exportPlate.js'),
+    ]);
+    const [signed, towns] = await Promise.all([signing(), recapTowns(places, get).catch(() => null)]);
+    heed(signal);
+    pictures = stagedPictures(caseId, { signal, post, del });
     const { beats } = await animateRecapMap(places, options, {
-      ...signed, towns, loadPicture, loadTile, hasTile, pictures, caseId, video, length: seconds, say, check,
+      ...signed, towns, loadPicture, loadTile, hasTile, pictures, caseId, video, length: seconds, say, signal,
     });
     return await pictures.finish({ video, beats }, fileAnimation);
   } catch (error) {
-    pictures.drop();
+    pictures?.drop();
     throw error;
+  } finally {
+    over();
   }
 }

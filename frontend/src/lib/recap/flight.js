@@ -96,15 +96,15 @@ export function approach(world, places, to) {
  * The pages of tiles of the way down, the places' own ground `final` last, each `{ view,
  * canvas }`, with how many tiles were asked; `pages` holds `final` alone when a tile of the
  * others did not come. Each page takes the tone the next one has on the ground they share:
- * from one zoom to another, imagery is not made of the same pictures.
+ * from one zoom to another, imagery is not made of the same pictures. `signal` stops it.
  */
-export async function loadFlight(way, background, { loadTile, maxZoom, final, makeCanvas = defaultCanvas }) {
+export async function loadFlight(way, background, { loadTile, maxZoom, final, makeCanvas = defaultCanvas, signal = undefined }) {
   const last = { view: way.to, canvas: final };
   const pages = [];
   let asked = 0;
   for (const [i, view] of way.views.entries()) {
     const width = i === 0 || i === way.views.length - 1 ? SLOW_WIDTH : FAST_WIDTH;
-    const ground = await drawGround(view, background, width, Math.round((width * PAGE.height) / PAGE.width), { loadTile, makeCanvas, maxZoom });
+    const ground = await drawGround(view, background, width, Math.round((width * PAGE.height) / PAGE.width), { loadTile, makeCanvas, maxZoom, signal });
     asked += ground.asked;
     pages.push({ view, canvas: ground.canvas });
     if (ground.missing) {

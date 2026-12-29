@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fileRecapMap, fileThreadSheet, makeRecapAnimation, makeRecapMap, recapSigning } from './threadSheet.js';
-import { endExport, startExport } from '../../lib/plate/exportRun.svelte.js';
 import { prefs, templatesState } from '../../lib/state.svelte.js';
+import { videoTurn } from '../../lib/videoTurn.js';
 
 /** A video thread's recap pictures, filed in Media through their own routes. */
 
@@ -141,21 +141,39 @@ describe('making the recap map as a video', () => {
   });
 
   it('waits for a Map plate being exported, one video at a time', async () => {
-    startExport('Front', 'case-1', () => {});
+    animate.mockClear();
+    const plate = await videoTurn();
     const say = vi.fn();
-    const pause = vi.fn(async () => { if (pause.mock.calls.length === 2) endExport(); });
-    await makeRecapAnimation('case-1', ASKED, { say }, { animate, ...app(), pause });
-    expect(pause).toHaveBeenCalledTimes(2);
-    expect(say).toHaveBeenCalledWith('Waiting for the Map plate export…');
+    const made = makeRecapAnimation('case-1', ASKED, { say }, { animate, ...app() });
+    await vi.waitFor(() => expect(say).toHaveBeenCalledWith('Waiting for the Map plate export…'));
+    expect(animate).not.toHaveBeenCalled();
+    plate();
+    await made;
+    expect(animate).toHaveBeenCalledTimes(1);
+  });
+
+  it('has a plate wait for it in turn, until it is filed or has failed', async () => {
+    const waiting = vi.fn();
+    for (const failing of [false, true]) {
+      let plate;
+      const drawing = (...args) => {
+        plate = videoTurn({ waiting });
+        if (failing) throw new Error('no more disk');
+        return animate(...args);
+      };
+      await makeRecapAnimation('case-1', ASKED, {}, { animate: drawing, ...app() }).catch(() => {});
+      (await plate)();
+    }
+    expect(waiting).toHaveBeenCalledTimes(2);
   });
 
   it('files nothing once stopped, and has the app forget the pictures it was sent', async () => {
     const stopper = new AbortController();
     const server = app();
-    const stopped = async (places, options, { pictures, check }) => {
+    const stopped = async (places, options, { pictures, signal }) => {
       for (let i = 0; i < 12; i += 1) await pictures.add('tweens', new Blob(['t'], { type: 'image/jpeg' }));
       stopper.abort();
-      check();
+      signal.throwIfAborted();
     };
     await expect(makeRecapAnimation('case-1', ASKED, { signal: stopper.signal }, { animate: stopped, ...server })).rejects.toMatchObject({ name: 'AbortError' });
     expect(server.calls.map(([path]) => path)).toEqual(['/api/cases/case-1/map-plates/export/pictures']);

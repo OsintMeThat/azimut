@@ -27,7 +27,7 @@ from ..engine import scenes as scene_engine
 from ..workspace import CaseError
 from . import events
 from .cases import get_case
-from .mapplates import staged_video
+from .mapplates import staged_video, stopped_waiting
 
 router = APIRouter(prefix="/api", tags=["proofs"])
 
@@ -146,7 +146,7 @@ async def file_animation(
     try:
         clip_engine.made_from(case, video)
         data = await staged_video(case, staged, beats)
-        if await request.is_disconnected():
+        if await stopped_waiting(request):
             raise HTTPException(status_code=409, detail="the animation was stopped")
         return await run_in_threadpool(clip_engine.file_animation, case, video, data)
     except (clip_engine.BadClip, plate_engine.ExportError, CaseError) as exc:

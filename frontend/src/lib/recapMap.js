@@ -301,6 +301,7 @@ const LOOK_FROM = 17;
  */
 export async function planRecapMap(places, options, {
   providers = [], style = null, logo = null, handle = '', towns = null, world = null, pictures = new Map(), hasTile = null, measure,
+  signal = undefined,
 }) {
   const wanted = mapOptions(options);
   const kind = mapKind(places, wanted);
@@ -327,7 +328,7 @@ export async function planRecapMap(places, options, {
     // the closest grounds first asked how deep they go, then laid out again within it
     for (const { group, view } of [{ group: said, view: laid.plan.view }, ...laid.plan.loupes]) {
       if (view.zoom + 1 < LOOK_FROM || known.has(groupKey(group))) continue;
-      known.set(groupKey(group), await groundDepth([view.lon, view.lat], wanted.background, hasTile));
+      known.set(groupKey(group), await groundDepth([view.lon, view.lat], wanted.background, hasTile, signal));
     }
     if ([...known.values()].some((zoom) => zoom < MAX_TILE_ZOOM)) laid = lay(depth, full);
   }
@@ -354,6 +355,7 @@ const readWorld = () => (outlines ??= import('./plate/world.json').then((module)
  *   `hasTile(provider, tile)`: whether the ground has pixels of its own there.
  * - `loadPicture(place)`: a place's footage, decoded, or null, for a map with its scenes.
  * - `style`, `logo`, `handle`: the analyst's default proof style, logo and handle.
+ * - `signal`: stops it at the next tile.
  */
 export async function prepareRecapMap(places, options, {
   width = MAP_WIDTH,
@@ -363,6 +365,7 @@ export async function prepareRecapMap(places, options, {
   loadPicture = null,
   world = undefined,
   makeCanvas = defaultCanvas,
+  signal = undefined,
   ...deps
 } = {}) {
   const wanted = mapOptions(options);
@@ -375,16 +378,16 @@ export async function prepareRecapMap(places, options, {
   }
   const outline = world === undefined ? await readWorld() : world;
   const laid = await planRecapMap(places, wanted, {
-    ...deps, world: outline, pictures, hasTile: loadTile ? hasTile : null, measure: measuring(makeCanvas),
+    ...deps, world: outline, pictures, hasTile: loadTile ? hasTile : null, measure: measuring(makeCanvas), signal,
   });
   const { plan, background } = laid;
   const scale = width / MAP_WIDTH;
   const depth = laid.depth(places);
-  const main = await drawGround(plan.view, background, width, height, { loadTile, makeCanvas, maxZoom: depth });
+  const main = await drawGround(plan.view, background, width, height, { loadTile, makeCanvas, maxZoom: depth, signal });
   const loupes = [];
   for (const loupe of plan.loupes) {
     loupes.push(await drawGround(loupe.view, background, Math.round(loupe.size.w * scale), Math.round(loupe.size.h * scale), {
-      loadTile, makeCanvas, frame: { width: loupe.size.w, height: loupe.size.h }, maxZoom: laid.depth(loupe.group),
+      loadTile, makeCanvas, frame: { width: loupe.size.w, height: loupe.size.h }, maxZoom: laid.depth(loupe.group), signal,
     }));
   }
   const whole = {

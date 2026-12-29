@@ -19,7 +19,7 @@ import { release } from './plate/exportPlate.js';
 import { drawPictureFrame } from './recap/draw.js';
 import { approach, drawFlight, loadFlight } from './recap/flight.js';
 import { loadFrame } from './recap/footage.js';
-import { defaultCanvas } from './recap/ground.js';
+import { defaultCanvas, heed } from './recap/ground.js';
 import { FPS, playedPart, recapTimeline, stageAt } from './recap/timeline.js';
 import { MAP_HEIGHT, MAP_TYPE, MAP_WIDTH, encode, prepareRecapMap } from './recapMap.js';
 
@@ -47,23 +47,26 @@ export function clipBox({ x, y, w, h }) {
  * - `video` its case path, `length` how long it runs, in seconds when known; `frame(time)`
  *   a frame of it decoded.
  * - `say(words, done, total)`: what it is doing, and how many frames are drawn.
- * - `check()`: throws when the animation was stopped.
+ * - `signal`: stops it, at the next tile or the next frame.
+ *
+ * A place whose proof hides something of its footage (`held`) keeps its own picture, still:
+ * the thing hidden moves in the video, and nothing would hide it there.
  */
 export async function animateRecapMap(places, options, {
-  pictures, video, length = null, caseId = '', frame = (time) => loadFrame(caseId, video, time), say = () => {}, check = () => {},
+  pictures, video, length = null, caseId = '', frame = (time) => loadFrame(caseId, video, time), say = () => {}, signal = undefined,
   makeCanvas = defaultCanvas, loadTile = null, ...deps
 }) {
   const size = { width: MAP_WIDTH, height: MAP_HEIGHT };
   say('Loading the map…');
-  const map = await prepareRecapMap(places, options, { ...deps, ...size, loadTile, makeCanvas });
-  check();
+  const map = await prepareRecapMap(places, options, { ...deps, ...size, loadTile, makeCanvas, signal });
+  heed(signal);
   const { plan, background, world } = map;
   const scenes = plan.kind === 'scenes';
   const way = approach(world, map.places, plan.view);
   // a hole in the ground is no picture to post, as for the still; one in the way down only takes the flight away
   if (map.missing) throw new Error(`${map.missing} of its ${map.asked} tiles did not load`);
-  const pages = way ? (await loadFlight(way, background, { loadTile, maxZoom: map.depth, final: map.ground, makeCanvas })).pages : [];
-  check();
+  const pages = way ? (await loadFlight(way, background, { loadTile, maxZoom: map.depth, final: map.ground, makeCanvas, signal })).pages : [];
+  heed(signal);
   const timeline = recapTimeline(plan.dots.map((one) => one.number).sort((a, b) => a - b), { scenes, country: !!way });
   const total = timeline.beats.reduce((sum, beat) => sum + beat.tween, 0) + timeline.beats.length;
   const canvas = makeCanvas(size.width, size.height);
@@ -74,7 +77,7 @@ export async function animateRecapMap(places, options, {
   let drawn = 0;
 
   const paint = async (stage) => {
-    check();
+    heed(signal);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     const flying = way && stage.fly < 1;
@@ -100,7 +103,7 @@ export async function animateRecapMap(places, options, {
           if (!part) continue;
           clips.push({ number, src: video, start: part[0], end: part[1], box: clipBox(box), fit: 'cover' });
           playing.set(number, await frame(part[0]).catch((error) => { throw new Error(`the video could not be read (${error.message})`); }));
-          check();
+          heed(signal);
         }
       }
       const first = pictures.count('tweens');

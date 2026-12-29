@@ -6938,7 +6938,8 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
   from that plan (`recap/draw.js`), its tiles asked five at a time. The animation is that
   plan drawn at each moment (`lib/recapAnimation.js`), one frame at a time, sent as Map
   plate's exports send theirs and made into the video by the same code, one video at a
-  time: it waits for a Map plate being exported. The flight (`recap/flight.js`) goes over
+  time: it waits for a Map plate being played out, and a plate waits for it
+  (`lib/videoTurn.js`). The flight (`recap/flight.js`) goes over
   the same imagery at a few heights, seven at most and a dozen or so tiles each, the
   drawn country laid flat under it so its borders meet the ground; without one of those
   tiles, the country gives way to the map with a plain cross-fade.
@@ -6962,8 +6963,9 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
   while it is the one its choices draw. A thread saved before the map opens on its
   sheet. **An animated map** is made on the same presses, or on its own **Make it now** to
   be seen first, and then plays in the preview's place. While it is made the line says
-  what it is drawing and how far it is, with **Stop**, which ends the press too and files
-  nothing; a choice changed meanwhile starts it over. It is filed in Media beside the map
+  what it is drawing and how far it is, with **Stop**, heard at the next tile or frame,
+  which ends the press too and files nothing, nor does a tab closed meanwhile; a choice
+  changed meanwhile starts it over. It is filed in Media beside the map
   (`POST /cases/{id}/scenes/animation`, *convoy animated map.mp4*) and goes out as the
   recap's video. One that cannot be made (no ffmpeg, a video of the case that cannot be
   read, a tile that did not load) says why under the choice, with **Try again**, and the

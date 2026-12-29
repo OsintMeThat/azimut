@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -409,6 +409,28 @@ async def _played(case: Case, stage: Staged, format: str, interval: int, beats: 
     return await run_in_threadpool(mapplates.sequence_mp4, stage.root, sequence, files, kept, mute=mute)
 
 
+#: How long the word that a page left is waited for, in seconds: it is there already when it did.
+GONE_WITHIN = 0.05
+
+
+async def stopped_waiting(request: Request) -> bool:
+    """Whether the page that asked left, or stopped its request, while this was made: what it
+    asked for is then written nowhere. Read once the request's own body is.
+
+    `Request.is_disconnected` asks without waiting, and through the app's middleware the
+    answer is never ready at once: it always says no.
+    """
+    try:
+        async with asyncio.timeout(GONE_WITHIN):
+            # an empty end of the body may come before the word itself
+            for _ in range(4):
+                if (await request.receive())["type"] == "http.disconnect":
+                    return True
+    except TimeoutError:
+        pass
+    return False
+
+
 async def staged_video(case: Case, staged: str, beats: str) -> bytes:
     """A silent MP4 of `beats`, from the pictures staged for it, for what else plays them: a
     thread's recap map (`api/postclips.file_animation`). The pictures go once it is made."""
@@ -443,6 +465,7 @@ FIGURE_CREDIT_MAX = 2000
 @router.post("/cases/{case_id}/map-plates/export")
 async def export_plate(
     case_id: str,
+    request: Request,
     frames: list[UploadFile] = File(default=[]),
     format: Literal["png", "pdf", "gif", "mp4"] = Form(),
     filename: str = Form(default=mapplates.FALLBACK, min_length=1, max_length=120),
@@ -475,6 +498,8 @@ async def export_plate(
     `into=case` files it in the case instead (`_file_export`), for a post to carry: the
     saved `plate` it shows, a page's `day` and `step` or an evolution `sheet`, and the
     credits its face carries. A PDF is a document to print and stays out of it.
+
+    A page that stopped waiting, its Stop pressed, gets nothing written.
     """
     case = get_case(case_id)
     played = format in ("gif", "mp4")
@@ -510,6 +535,8 @@ async def export_plate(
                 data = await run_in_threadpool(mapplates.png_bytes, page)
     except mapplates.ExportError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if await stopped_waiting(request):
+        raise HTTPException(status_code=409, detail="the export was stopped")
     if into == "case":
         shows = "played" if played else kind
         return _file_export(case, rel, data, filename, format, shows=shows, attribution=attribution,

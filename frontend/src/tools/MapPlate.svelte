@@ -93,6 +93,7 @@
   import { CLOUDLESS_ID } from '../lib/plate/cloudless.js';
   import { SENTINEL_ID } from '../lib/plate/sentinelPass.js';
   import { endExport, exportShare, exportSays, plateExport, startExport, stopExport } from '../lib/plate/exportRun.svelte.js';
+  import { videoTurn } from '../lib/videoTurn.js';
   import { countryAt } from '../lib/plate/spotlight.js';
   import { PLAIN_GROUNDS } from '../lib/plate/plainBasemap.js';
   import { BLOCK_ADDS, block } from '../lib/plate/design.js';
@@ -1903,7 +1904,12 @@
     tilesMissing = 0;
     // a played plate's pictures, sent as they are drawn
     let pictures = null;
+    // one video at a time: a thread's animated recap map is waited for
+    let over = null;
     try {
+      if (format === 'gif' || format === 'mp4') {
+        over = await videoTurn({ signal: run.signal, waiting: () => exportSays('Waiting for the recap map to be made…') });
+      }
       let answer;
       if (format === 'png' || format === 'pdf') {
         exportSays('Drawing the page…');
@@ -2001,6 +2007,7 @@
       toast(error.message || 'The plate could not be exported', 'danger', 6000);
       throw error;
     } finally {
+      over?.();
       if (exportRun === run) exportRun = null;
       exportTime = null;
       exportStep = null;

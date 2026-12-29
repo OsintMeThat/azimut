@@ -235,7 +235,8 @@ class BulkBodyLimit:
         async def replay() -> Message:
             nonlocal sent
             if sent:
-                return {"type": "http.disconnect"}
+                # past the body, the page is there until it says otherwise
+                return await receive()
             sent = True
             return {"type": "http.request", "body": bytes(body), "more_body": False}
 
