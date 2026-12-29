@@ -169,6 +169,61 @@ def test_a_proof_taking_a_video_scene_up_erases_its_leads(client, tmp_path):
 
 
 @needs_ffmpeg
+def test_a_proof_holding_several_scenes_ends_each_of_them(client, tmp_path):
+    """One place filmed twice is one proof: the second scene it cites is over as the first is."""
+    cid = _case(client)
+    video = _video(client, cid, tmp_path)
+    _save_work(client, cid, video, [
+        {"id": "s1", "start": 0.2, "end": 0.6, "label": "Bridge"},
+        {"id": "s2", "start": 1, "end": 2, "label": "Bridge again"},
+    ])
+    _geolocate(client, cid, video, "s2")
+    lead = _drop(client, cid).json()["lead"]
+    cut = client.post(f"/api/cases/{cid}/inspect/save-frames", json={"items": [{"path": video, "time": 1.5}]})
+    frame = cut.json()["saved"][0]["item"]["path"]
+    spec = {"panels": [{"id": "p0", "src": frame}], "scene": {
+        "video": video, "draft": "s1", "gave": ["s2"],
+        "moments": [{"start": 0.2, "end": 0.6}, {"start": 1, "end": 2}],
+    }}
+    # with no place it goes on, and the pill opens that proof
+    made = client.post(f"/api/cases/{cid}/proofs", json={"title": "Bridge", "spec": spec})
+    assert made.status_code == 200, made.text
+    held = _held(client, cid)
+    assert held["proof"] == made.json()["name"] and held["leads"] == [lead]
+
+    placed = client.post(f"/api/cases/{cid}/proofs", json={
+        "name": made.json()["name"], "title": "Bridge", "spec": {**spec, "coordsText": PLACE},
+    })
+    assert placed.status_code == 200, placed.text
+    assert _held(client, cid) is None
+    assert all("leads" not in scene for scene in _stored(client, cid, video))
+
+
+@needs_ffmpeg
+def test_the_proof_made_from_a_scene_decides_over_an_older_one_that_gave_it_back(client, tmp_path):
+    """A placed proof thrown away gives its scene back, and the analyst starts it again. The old
+    one restored cites the scene still: the leads of the new work stay until it states its place."""
+    cid = _case(client)
+    video = _video(client, cid, tmp_path)
+    cut = client.post(f"/api/cases/{cid}/inspect/save-frames", json={"items": [{"path": video, "time": 1.5}]})
+    base = {"panels": [{"id": "p0", "src": cut.json()["saved"][0]["item"]["path"]}]}
+    scene = {"video": video, "moments": [{"start": 1, "end": 2}]}
+    client.post(f"/api/cases/{cid}/proofs", json={"title": "Old", "spec": {**base, "coordsText": PLACE, "scene": scene}})
+    gone = client.delete(f"/api/cases/{cid}/proofs/Old").json()
+    back = _stored(client, cid, video)[0]["id"]
+    _geolocate(client, cid, video, back)
+    lead = _drop(client, cid).json()["lead"]
+    again = {**base, "scene": {**scene, "draft": back}}
+    client.post(f"/api/cases/{cid}/proofs", json={"title": "New", "spec": again})
+
+    assert client.post(f"/api/cases/{cid}/trash/{gone['trash']}/restore").status_code == 200
+
+    assert _held(client, cid)["proof"] == "New"
+    client.post(f"/api/cases/{cid}/proofs", json={"name": "New", "title": "New", "spec": {**again, "description": "x"}})
+    assert _stored(client, cid, video)[0]["leads"] == [lead]
+
+
+@needs_ffmpeg
 def test_a_proof_laying_a_picture_out_erases_its_leads(client):
     cid = _case(client)
     photo = _upload(client, cid)

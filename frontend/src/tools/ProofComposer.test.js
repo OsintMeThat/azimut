@@ -1821,6 +1821,10 @@ describe('Proof Composer — deleting a saved proof', () => {
     // back to To geolocate unless asked otherwise, as a delete always gave it back
     expect(bodyOfFn('askDelete')).toContain("deleteScene = 'keep';");
     expect(bodyOfFn('deleteSavedProof')).toContain("target.video && deleteScene === 'drop' ? '?scene=drop' : ''");
+    // a draft with no scene to give back is asked nothing, from all three
+    expect(bodyOfFn('askDelete')).toContain('video: gives_scene ? video || null : null');
+    expect(source).toContain('video: sceneOwned, gives_scene: shownSlide?.row?.gives_scene });');
+    expect(bodyOfFn('slideAction')).toContain('video, gives_scene: tile.row?.gives_scene });');
     // the Open list, the header's ⋯ and a slide's menu all ask through it
     expect(source).toContain('onclick={() => askDelete({ ...entry, title: proofLabel(entry) })}');
     expect(source.match(/askDelete\(\{/g)?.length).toBeGreaterThanOrEqual(2);

@@ -904,7 +904,7 @@
       return;
     }
     if (action === 'delete') {
-      askDelete({ name: tile.name, title: tile.title, video });
+      askDelete({ name: tile.name, title: tile.title, video, gives_scene: tile.row?.gives_scene });
       return;
     }
     if (action === 'rename') {
@@ -7660,16 +7660,17 @@
   // ---- deleting a saved proof ---------------------------------------------------------------
   // From the Open list, the header's ⋯ for the proof open, or a slide's menu: one question,
   // which for a proof of a video also asks what becomes of its scene. By default it goes back
-  // to To geolocate, as a delete always gave it back; or it is removed with the proof. Either
-  // way the proof goes to the Trash and comes back from there.
+  // to To geolocate, as a delete always gave it back; or it is removed with the proof. A draft
+  // nobody checked that states no scene has none to give (`gives_scene`), so nothing is asked.
+  // Either way the proof goes to the Trash and comes back from there.
   let deleteTarget = $state(null); // `{ name, title, video }` pending deletion
   let deleteScene = $state('keep');
   let deleting = $state(false);
 
-  function askDelete({ name, title, video = null }) {
+  function askDelete({ name, title, video = null, gives_scene = true }) {
     if (!name) return;
     deleteScene = 'keep';
-    deleteTarget = { name, title: title || name, video: video || null };
+    deleteTarget = { name, title: title || name, video: gives_scene ? video || null : null };
   }
 
   /** Delete the proof asked about. The proof open goes to the next slide of its video, else home. */
@@ -8410,7 +8411,7 @@
         <Icon name="download" size={14} /><span class="fm-grow">Export OSA…</span></button>
       <div class="fm-sep"></div>
       <button type="button" class="fm-item danger" title="Send it to the Trash, from where it can be restored"
-        onclick={() => { proofMenu = null; askDelete({ name: savedName, title: openLabel(), video: sceneOwned }); }}>
+        onclick={() => { proofMenu = null; askDelete({ name: savedName, title: openLabel(), video: sceneOwned, gives_scene: shownSlide?.row?.gives_scene }); }}>
         <Icon name="trash" size={14} /><span class="fm-grow">Delete…</span></button>
     </FloatingMenu>
   {/if}

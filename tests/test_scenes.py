@@ -843,6 +843,25 @@ def test_a_deleted_proof_about_the_whole_video_gives_one_scene_back(client, tmp_
 
 
 @needs_ffmpeg
+@pytest.mark.parametrize("checked", [False, True])
+def test_a_draft_nobody_checked_that_states_no_scene_gives_none_back(client, tmp_path, checked):
+    """A program's draft laid on a frame, thrown away: nobody marked a scene for it, so the
+    To-do gains none. Checked, it was the analyst's proof of the video, which gives one."""
+    cid = _case(client)
+    video = _video(client, cid, tmp_path)
+    point = {"coords": "16.018740, 45.528599", **({} if checked else {"proposed": True})}
+    _proof(client, cid, "Draft", _cut(client, cid, video, 2.0), points=[point])
+
+    # what the delete asks follows, from the Open list and from the video's slides
+    listed = client.get(f"/api/cases/{cid}/proofs").json()
+    assert [row["gives_scene"] for row in [*listed, *_scenes(client, cid, video)["scenes"]]] == [checked, checked]
+
+    assert client.delete(f"/api/cases/{cid}/proofs/Draft").status_code == 200
+
+    assert [d["label"] for d in _drafts(client, cid, video)] == (["Draft"] if checked else [])
+
+
+@needs_ffmpeg
 def test_a_proof_made_from_a_scene_gives_that_scene_back_and_no_other(client, tmp_path):
     cid = _case(client)
     video = _video(client, cid, tmp_path)
