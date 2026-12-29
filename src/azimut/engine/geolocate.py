@@ -60,10 +60,10 @@ def _taken(specs: list[tuple[str, dict[str, Any]]]) -> set[str]:
 
 
 def _holder(specs: list[tuple[str, dict[str, Any]]], draft_id: str) -> tuple[str, dict[str, Any]] | None:
-    """The proof that took this scene up, its name and spec, or None."""
+    """The proof that holds this scene, taken up or among the others it cites, its
+    name and spec, or None."""
     for name, spec in specs:
-        stated = scenes_engine.stated_scene(spec)
-        if stated and stated.get("draft") == draft_id:
+        if draft_id in scenes_engine.cited_drafts(scenes_engine.stated_scene(spec)):
             return name, spec
     return None
 
@@ -79,7 +79,7 @@ def _settled(specs: list[tuple[str, dict[str, Any]]], path: str, draft_id: str, 
     return any(
         scenes_engine.states_place(spec)
         for _name, spec in specs
-        if (scenes_engine.stated_scene(spec) or {}).get("draft") == draft_id
+        if draft_id in scenes_engine.cited_drafts(scenes_engine.stated_scene(spec))
     )
 
 
