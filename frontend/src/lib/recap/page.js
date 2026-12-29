@@ -64,3 +64,9 @@ export function beads([a, b]) {
   const steps = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 14));
   return Array.from({ length: steps }, (_, i) => ({ x: a[0] + ((b[0] - a[0]) * i) / steps - 5, y: a[1] + ((b[1] - a[1]) * i) / steps - 5, w: 10, h: 10 }));
 }
+
+/** How far a part that starts at `from` and ends at `to` is at `k`, 0 to 1, slowing down as it lands. */
+export function within(k, from, to) {
+  const at = Math.min(1, Math.max(0, (k - from) / (to - from)));
+  return 1 - (1 - at) ** 3;
+}

@@ -6,37 +6,12 @@ import {
 } from './recapMap.js';
 import { SIG_MARGIN, SIG_TEXT_SIZE } from './composer.js';
 import { overlaps } from './recap/page.js';
+import { recorder } from './recap/plan.fixture.js';
 
 /**
  * The recap map of a video thread, drawn on a canvas that writes down what it is asked
  * to draw: how it is laid out is held in `recap/`'s own tests, these hold what goes in it.
  */
-
-/** A canvas whose context takes every call and keeps them. */
-function recorder({ sizes = () => 400_000 } = {}) {
-  const made = [];
-  const makeCanvas = (width, height) => {
-    const calls = [];
-    const ctx = new Proxy({}, {
-      get(target, key) {
-        if (key in target) return target[key];
-        if (key === 'canvas') return canvas;
-        if (key === 'measureText') return (text) => ({ width: String(text).length * (Number(/(\d+)px/.exec(target.font)?.[1] ?? 20) * 0.56) });
-        if (key === 'getImageData') return () => ({ data: new Uint8ClampedArray(32 * 18 * 4).fill(120) });
-        return (...args) => { calls.push({ op: key, args, fill: target.fillStyle }); };
-      },
-      set(target, key, value) { target[key] = value; return true; },
-    });
-    const canvas = {
-      width, height, calls,
-      getContext: () => ctx,
-      convertToBlob: async ({ type, quality }) => new Blob([new Uint8Array(sizes(quality))], { type }),
-    };
-    made.push(canvas);
-    return canvas;
-  };
-  return { made, makeCanvas };
-}
 
 const slide = (name, lat, lon, extra = {}, row = {}) => ({
   name, title: name, row: { points: [{ lat, lon, coords: `${lat}, ${lon}` }], ...row }, ...extra,
@@ -63,9 +38,9 @@ const draw = async (options = {}, deps = {}, places = PLACES) => {
 describe('the places it pins', () => {
   it('numbers them as #scenes does, with their times in the video, their country and their footage', () => {
     expect(PLACES).toEqual([
-      { number: 1, name: 'bridge', time: '0:05–0:07 +1', lat: 16.05, lon: 44.1, country: 'Yemen', footage: 'frames/bridge.jpg', at: 6 },
-      { number: 2, name: 'gate', time: '1:00', lat: 16.21, lon: 44.32, country: '', footage: null, at: 60 },
-      { number: 3, name: 'village', time: '', lat: 15.92, lon: 44.55, country: '', footage: null, at: 40 },
+      { number: 1, name: 'bridge', time: '0:05–0:07 +1', lat: 16.05, lon: 44.1, country: 'Yemen', footage: 'frames/bridge.jpg', at: 6, moment: { start: 5, end: 7 } },
+      { number: 2, name: 'gate', time: '1:00', lat: 16.21, lon: 44.32, country: '', footage: null, at: 60, moment: { start: 60, end: null } },
+      { number: 3, name: 'village', time: '', lat: 15.92, lon: 44.55, country: '', footage: null, at: 40, moment: null },
     ]);
   });
 

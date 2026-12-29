@@ -75,9 +75,15 @@ export function placeTime(moments) {
   return timed.length > 1 ? `${momentTime(timed[0])} +${timed.length - 1}` : momentTime(timed[0]);
 }
 
+/** The first moment of the video a place is in, or null. */
+function momentOf(slide) {
+  const first = sortMoments((slide.moments ?? []).filter((one) => Number.isFinite(one?.start)))[0];
+  return first ? { start: first.start, end: Number.isFinite(first.end) ? first.end : null } : null;
+}
+
 /** The instant of the video that shows a place: the middle of its first moment, else the first frame its proof was cut at. */
 function instantOf(slide) {
-  const first = sortMoments((slide.moments ?? []).filter((one) => Number.isFinite(one?.start)))[0];
+  const first = momentOf(slide);
   if (first) return Number.isFinite(first.end) ? (first.start + first.end) / 2 : first.start;
   const at = slide.row?.at?.[0];
   return Number.isFinite(at) ? at : null;
@@ -86,9 +92,10 @@ function instantOf(slide) {
 /**
  * The places a thread's slides pin (`videoThread.videoSlides`), each its conclusion's
  * point, numbered as `#scenes` numbers them: `{ number, name, time, lon, lat, country,
- * footage, at }`. `country` is the one the case knows, `footage` the first panel of the
- * proof cut from the video, `at` the instant that shows it. A slide with no point to pin
- * keeps its number and is left off the map.
+ * footage, at, moment }`. `country` is the one the case knows, `footage` the first panel
+ * of the proof cut from the video, `at` the instant that shows it, and `moment` the first
+ * passage it is in, `{ start, end }`, null for a proof with no time in the video. A slide
+ * with no point to pin keeps its number and is left off the map.
  */
 export function recapPlaces(slides) {
   return (slides ?? []).flatMap((slide, i) => {
@@ -98,7 +105,7 @@ export function recapPlaces(slides) {
       number: i + 1, name: slide.name, time: placeTime(slide.moments), lon: point.lon, lat: point.lat,
       // the case says a place as its region and its country, "Al Jawf, Yemen"
       country: String(slide.row?.place ?? '').split(', ').at(-1),
-      footage: slide.row?.footage ?? null, at: instantOf(slide),
+      footage: slide.row?.footage ?? null, at: instantOf(slide), moment: momentOf(slide),
     }];
   });
 }
@@ -323,7 +330,7 @@ export async function planRecapMap(places, options, {
   }
   // no town named, no town credited
   if (named.length && !laid.plan.towns.length && !laid.plan.pointers.length) laid.credit = creditLines(recapCredit(wanted, providers), measure);
-  return { ...laid, depth, background: wanted.background };
+  return { ...laid, depth, background: wanted.background, places: said };
 }
 
 /** The countries' outlines, loaded with the first map drawn. */
@@ -331,7 +338,11 @@ let outlines = null;
 const readWorld = () => (outlines ??= import('./plate/world.json').then((module) => module.default ?? module, () => { outlines = null; return null; }));
 
 /**
- * Draw the map of `places` on a canvas of `width` × `height` (the picture's shape).
+ * Everything the map of `places` is drawn with, ready at `width` × `height`: laid out, its
+ * grounds and its pictures loaded. Answers `{ plan, places, background, world, ground,
+ * loupes, pictures, taken, depth, paint, missing, asked }`, `paint(ctx, more)` drawing it on
+ * a context of that size, `more` being what `draw.drawPlan` takes for a moment of its
+ * animation, and `taken` the boxes of what signs and credits it.
  *
  * - `options`: `mapOptions`'s.
  * - `providers`: `/api/satellite/providers`, for the background's credit; `towns`:
@@ -341,7 +352,7 @@ const readWorld = () => (outlines ??= import('./plate/world.json').then((module)
  * - `loadPicture(place)`: a place's footage, decoded, or null, for a map with its scenes.
  * - `style`, `logo`, `handle`: the analyst's default proof style, logo and handle.
  */
-export async function drawRecapMap(places, options, {
+export async function prepareRecapMap(places, options, {
   width = MAP_WIDTH,
   height = MAP_HEIGHT,
   loadTile = null,
@@ -363,33 +374,45 @@ export async function drawRecapMap(places, options, {
   const laid = await planRecapMap(places, wanted, {
     ...deps, world: outline, pictures, hasTile: loadTile ? hasTile : null, measure: measuring(makeCanvas),
   });
-  const { plan, depth, background } = laid;
+  const { plan, background } = laid;
   const scale = width / MAP_WIDTH;
-  const ground = await drawGround(plan.view, background, width, height, { loadTile, makeCanvas, maxZoom: depth(places) });
+  const depth = laid.depth(places);
+  const main = await drawGround(plan.view, background, width, height, { loadTile, makeCanvas, maxZoom: depth });
   const loupes = [];
   for (const loupe of plan.loupes) {
     loupes.push(await drawGround(loupe.view, background, Math.round(loupe.size.w * scale), Math.round(loupe.size.h * scale), {
-      loadTile, makeCanvas, frame: { width: loupe.size.w, height: loupe.size.h }, maxZoom: depth(loupe.group),
+      loadTile, makeCanvas, frame: { width: loupe.size.w, height: loupe.size.h }, maxZoom: laid.depth(loupe.group),
     }));
   }
-  const canvas = makeCanvas(width, height);
-  const ctx = canvas.getContext('2d');
-  ctx.save();
-  ctx.scale(scale, height / MAP_HEIGHT);
-  drawPlan(ctx, plan, {
-    background, ground: ground.canvas, loupes: loupes.map((one) => one.canvas), pictures, world: outline, credit: laid.credit,
+  const whole = {
+    background, ground: main.canvas, loupes: loupes.map((one) => one.canvas), pictures, world: outline, credit: laid.credit,
     sign: (on) => drawSigning(on, laid.signed, laid.boxes, { logo: deps.logo, handle: deps.handle ?? '', background }),
-  });
-  ctx.restore();
-  const grounds = [ground, ...loupes];
+  };
+  const grounds = [main, ...loupes];
   return {
-    canvas, plan,
+    ...whole, plan, depth, places: laid.places,
+    taken: [laid.credit.box, laid.boxes.logo, laid.boxes.handle, laid.boxes.mark].filter(Boolean),
+    paint(ctx, more = {}) {
+      ctx.save();
+      ctx.scale(scale, height / MAP_HEIGHT);
+      drawPlan(ctx, plan, { ...whole, ...more });
+      ctx.restore();
+    },
     missing: grounds.reduce((sum, one) => sum + one.missing, 0),
     asked: grounds.reduce((sum, one) => sum + one.asked, 0),
   };
 }
 
-function encode(canvas, type, quality) {
+/** Draw the map of `places` on a canvas of `width` × `height` (the picture's shape), as `prepareRecapMap` takes it. */
+export async function drawRecapMap(places, options, { width = MAP_WIDTH, height = MAP_HEIGHT, makeCanvas = defaultCanvas, ...deps } = {}) {
+  const { paint, plan, missing, asked } = await prepareRecapMap(places, options, { ...deps, width, height, makeCanvas });
+  const canvas = makeCanvas(width, height);
+  paint(canvas.getContext('2d'));
+  return { canvas, plan, missing, asked };
+}
+
+/** A canvas as a picture file, whether the page holds it or not. */
+export function encode(canvas, type, quality) {
   if (typeof canvas.convertToBlob === 'function') return canvas.convertToBlob({ type, quality });
   return new Promise((resolve, reject) =>
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('the map could not be encoded'))), type, quality),

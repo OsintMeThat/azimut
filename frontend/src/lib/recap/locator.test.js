@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import world from '../plate/world.json';
-import { between, countryOf, locate, locatorRegion } from './locator.js';
+import { between, countryOf, drawLocatorGround, locate, locatorRegion } from './locator.js';
 
 /** Where in the world a recap map is, from the bundled outlines alone. */
 
@@ -64,6 +64,29 @@ describe('the view', () => {
     expect(seen(region(-11.6, 43.3, 'Comoros'), [40, -13])).toBe(true); // Mozambique
     expect(seen(region(19.7, -155.5, 'United States'), [-120, 38])).toBe(true); // California
     expect(seen(region(-16.8, 179.9, 'Fiji'), [146, -20])).toBe(true); // Queensland
+  });
+
+  it('says what it frames, a country\'s far islands apart', () => {
+    const { outline } = region(48.85, 2.35);
+    expect(outline[0]).toEqual([2.35, 48.85]);
+    expect(Math.min(...outline.map(([lon]) => lon))).toBeGreaterThan(-10);
+    expect(outline.length).toBeGreaterThan(50);
+  });
+
+  it('is drawn on its globe, or where it is told the ground lands', () => {
+    const drawn = (more) => {
+      const at = [];
+      const ctx = new Proxy({}, { get: (target, key) => target[key] ?? ((...args) => { if (key === 'moveTo' || key === 'lineTo') at.push(args); }), set: (target, key, value) => { target[key] = value; return true; } });
+      const box = { x: 0, y: 0, w: 236, h: 188 };
+      drawLocatorGround(ctx, box, { world, region: region(15.9, 45.17), colours: { sea: '#000', land: '#111', home: '#fff', border: '#222' }, ...more });
+      return at;
+    };
+    const place = vi.fn((lon, lat, last) => [lon, lat, !last || last[2]]);
+    const flat = drawn({ place });
+    expect(flat).toHaveLength(drawn().length);
+    expect(flat.slice(0, 3)).toEqual(place.mock.calls.slice(0, 3).map(([lon, lat]) => [lon, lat]));
+    // each point knows where the one before it landed, the first of a ring none
+    expect([place.mock.calls[0][2], place.mock.calls[1][2]]).toEqual([null, [flat[0][0], flat[0][1], true]]);
   });
 
   it('names both countries of a map over a border', () => {

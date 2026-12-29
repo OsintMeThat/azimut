@@ -1,4 +1,4 @@
-/** What the recap map's tests lay out, and how they read a plan: nothing on it may cover anything else. */
+/** What the recap map's tests lay out and draw on, and how they read a plan: nothing on it may cover anything else. */
 import { PAGE, overlaps } from './page.js';
 
 /** Words about as wide as the type draws them, with no canvas. */
@@ -44,4 +44,39 @@ export function covered(plan, furniture = FURNITURE) {
     inside.forEach(([name, box], i) => inside.slice(i + 1).forEach(([other, that]) => { if (overlaps(box, that)) out.push(`${name} / ${other}`); }));
   }
   return [...new Set(out)];
+}
+
+/**
+ * Canvases whose context takes every call and keeps it, with the colour and the alpha it was
+ * made with; `sizes(quality)` is how heavy a picture of one comes out.
+ */
+export function recorder({ sizes = () => 400_000 } = {}) {
+  const made = [];
+  const makeCanvas = (width, height) => {
+    const calls = [];
+    const saved = [];
+    const ctx = new Proxy({ globalAlpha: 1 }, {
+      get(target, key) {
+        if (key in target) return target[key];
+        if (key === 'canvas') return canvas;
+        if (key === 'measureText') return (text) => ({ width: String(text).length * (Number(/(\d+)px/.exec(target.font)?.[1] ?? 20) * 0.56) });
+        if (key === 'getImageData') return () => ({ data: new Uint8ClampedArray(32 * 18 * 4).fill(120) });
+        return (...args) => {
+          calls.push({ op: key, args, fill: target.fillStyle, alpha: target.globalAlpha });
+          if (key === 'save') saved.push({ ...target });
+          if (key === 'restore') Object.assign(target, saved.pop());
+          return key === 'createLinearGradient' ? { addColorStop() {} } : undefined;
+        };
+      },
+      set(target, key, value) { target[key] = value; return true; },
+    });
+    const canvas = {
+      width, height, calls,
+      getContext: () => ctx,
+      convertToBlob: async ({ type, quality }) => new Blob([new Uint8Array(sizes(quality))], { type }),
+    };
+    made.push(canvas);
+    return canvas;
+  };
+  return { made, makeCanvas };
 }

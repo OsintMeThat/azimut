@@ -9,7 +9,7 @@ import { loadCasePicture } from '../proofSheet.js';
 /** How wide a picture is decoded: past the largest a map shows. */
 const WIDTH = 800;
 
-/** The video's frame at `time`, in seconds, as the app cuts it. */
+/** The video's frame at `time`, in seconds, as the app cuts it: decoded, `width` wide. */
 export async function loadFrame(caseId, video, time, width = WIDTH) {
   const res = await fetch(`/api/cases/${encodeURIComponent(caseId)}/inspect/render-preview`, {
     method: 'POST',

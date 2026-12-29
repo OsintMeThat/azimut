@@ -72,9 +72,10 @@ export function countryOf(world, point, said = '') {
 }
 
 /**
- * What a locator shows for these places: `{ lat, lon, half, homes, names, spot }`, the
- * view's middle, the half height of the world it shows, the countries picked out and
- * their names, and the middle of the places. `aspect` is its box's width over its height.
+ * What a locator shows for these places: `{ lat, lon, half, homes, names, spot, outline }`,
+ * the view's middle, the half height of the world it shows, the countries picked out and
+ * their names, the middle of the places, and what it frames: the points of those countries'
+ * outlines near enough and the places. `aspect` is its box's width over its height.
  */
 export function locatorRegion(world, places, { aspect = 1.25 } = {}) {
   const spot = between(places.map((one) => [one.lon, one.lat]));
@@ -83,12 +84,15 @@ export function locatorRegion(world, places, { aspect = 1.25 } = {}) {
   const names = [...new Set(found.map((one) => one.name).filter(Boolean))];
   const project = orthographic(spot[1], spot[0]);
   const near = Math.sin(REACH * RAD);
-  const points = places.map((one) => project(one.lon, one.lat));
+  const outline = places.map((one) => [one.lon, one.lat]);
+  const points = outline.map(([lon, lat]) => project(lon, lat));
   for (const home of homes) {
     for (const ring of ringsOf(home, world.scale)) {
       for (const [lon, lat] of ring) {
         const at = project(lon, lat);
-        if (at[2] && Math.hypot(at[0], at[1]) <= near) points.push(at);
+        if (!at[2] || Math.hypot(at[0], at[1]) > near) continue;
+        points.push(at);
+        outline.push([lon, lat]);
       }
     }
   }
@@ -110,24 +114,29 @@ export function locatorRegion(world, places, { aspect = 1.25 } = {}) {
     }
   }
   if (shore > half * 0.9) half = Math.min(GLOBE, shore * 1.9);
-  return { lat, lon, half, homes, names, spot };
+  return { lat, lon, half, homes, names, spot, outline };
+}
+
+/** Where the ground lands in a locator's box, in the page's pixels: `(lon, lat)` → `[x, y, seen]`. */
+function globeIn(region, box) {
+  const project = orthographic(region.lat, region.lon);
+  const per = box.h / 2 / region.half;
+  return (lon, lat) => {
+    const [x, y, seen] = project(lon, lat);
+    return [box.x + box.w / 2 + x * per, box.y + box.h / 2 + y * per, seen];
+  };
 }
 
 /** Where a point of the ground lands in a locator's box, in the page's pixels. */
-export function locate(region, box, [lon, lat]) {
-  const [x, y] = orthographic(region.lat, region.lon)(lon, lat);
-  const per = box.h / 2 / region.half;
-  return [box.x + box.w / 2 + x * per, box.y + box.h / 2 + y * per];
-}
+export const locate = (region, box, [lon, lat]) => globeIn(region, box)(lon, lat).slice(0, 2);
 
 /**
  * The locator's ground in `box`: the sea, the land, the countries of the map picked
- * out, the borders. `colours`: `sea`, `land`, `home`, `border`.
+ * out, the borders, `width` wide. `colours`: `sea`, `land`, `home`, `border`. `place` is
+ * where the ground lands, the globe's own unless it is seen flat as a map: `(lon, lat,
+ * last)` → `[x, y, seen]`, `last` where the point before it on its outline did.
  */
-export function drawLocatorGround(ctx, box, { world, region, colours }) {
-  const project = orthographic(region.lat, region.lon);
-  const per = box.h / 2 / region.half;
-  const [cx, cy] = [box.x + box.w / 2, box.y + box.h / 2];
+export function drawLocatorGround(ctx, box, { world, region, colours, width = 1.5, place = globeIn(region, box) }) {
   ctx.save();
   ctx.beginPath();
   ctx.rect(box.x, box.y, box.w, box.h);
@@ -139,12 +148,12 @@ export function drawLocatorGround(ctx, box, { world, region, colours }) {
     ctx.beginPath();
     let seen = false;
     for (const ring of ringsOf(area, world.scale)) {
-      let first = true;
+      let last = null;
       for (const [lon, lat] of ring) {
-        const [x, y, front] = project(lon, lat);
-        seen = seen || front;
-        if (first) ctx.moveTo(cx + x * per, cy + y * per); else ctx.lineTo(cx + x * per, cy + y * per);
-        first = false;
+        const at = place(lon, lat, last);
+        seen = seen || at[2];
+        if (last) ctx.lineTo(at[0], at[1]); else ctx.moveTo(at[0], at[1]);
+        last = at;
       }
       ctx.closePath();
     }
@@ -157,7 +166,7 @@ export function drawLocatorGround(ctx, box, { world, region, colours }) {
     ctx.stroke();
   };
   ctx.strokeStyle = colours.border;
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = width;
   for (const country of world?.countries ?? []) paint(country);
   ctx.setLineDash([3, 3]);
   for (const area of world?.disputed ?? []) paint(area);
