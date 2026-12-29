@@ -4,23 +4,26 @@
    * the analyst's, or a private GitHub repository. Read on this computer alone; GitHub is asked at
    * the press that checks it.
    *
-   * In Settings › Storage a choice is kept as it is made, and the name on the saves and the
-   * reminder follow it. With `onchosen` (the save panel, *Bring a case back*) nothing is kept
-   * before *Use this place*, whose answer it is handed.
+   * In Settings › Storage a choice is kept as it is made, and the name on the saves, the reminder
+   * and the GitHub tokens follow it. With `onchosen` (the save panel) nothing is kept before *Use
+   * this place*. With `forCase` it is for one case alone: the place is handed to `onchosen` once it
+   * can be used, and where the other cases go does not change. `reading` only looks there for a
+   * saved case, and `except` leaves out the place it is in already.
    */
   import { onMount } from 'svelte';
-  import { checkSaveRepository, choosePlace, readPlaces, setSavePreferences, setSaveToken } from '../../lib/savesApi.js';
+  import { checkPlace, choosePlace, readPlaces, setSavePreferences, setSaveToken } from '../../lib/savesApi.js';
   import {
-    SAVES_DRIVE_SHARED, SAVES_FIELDS, SAVES_FREE, SAVES_ORGANISATIONS, SAVES_REPO, SAVES_SHARED, SAVES_SHARED_STEPS, SAVES_SIGNUP,
-    SAVES_STEPS, newSavesRepositoryLink, savesTokenLink,
+    SAVES_DRIVE_STEPS, SAVES_FIELDS, SAVES_FREE, SAVES_INVITED_STEPS, SAVES_ORGANISATIONS, SAVES_REPO, SAVES_SHARED,
+    SAVES_SHARED_STEPS, SAVES_SIGNUP, SAVES_STEPS, newSavesRepositoryLink, ownerOf, savesTokenLink,
   } from '../../lib/savePlacesHelp.js';
   import { refreshSaves } from '../../lib/saves.svelte.js';
-  import { sentence } from '../../lib/saveWords.js';
+  import { sentence, troubleAsks } from '../../lib/saveWords.js';
   import BusyLabel from '../BusyLabel.svelte';
   import ExportFolderPicker from '../ExportFolderPicker.svelte';
   import Icon from '../Icon.svelte';
+  import SaveToken from './SaveToken.svelte';
 
-  let { onchosen = null } = $props();
+  let { onchosen = null, forCase = false, reading = false, except = '' } = $props();
 
   const uid = $props.id();
   const FOLDER = 'folder';
@@ -34,6 +37,7 @@
   let path = $state('');
   let repo = $state('');
   let token = $state('');
+  let replacing = $state(false);
   let me = $state('');
   let picking = $state(false);
   let busy = $state(false);
@@ -42,11 +46,22 @@
   // the arrows only walk through the list: a folder is asked for on a press
   let pressed = false;
 
-  const drives = $derived(held?.places ?? []);
+  const drives = $derived((held?.places ?? []).filter((one) => !except || one.path !== except));
   const chosen = $derived(held?.chosen ?? null);
-  const tokenKept = $derived(Boolean(held?.github?.token?.set));
+  const tokens = $derived(held?.github?.tokens ?? []);
+  const owner = $derived(repo.includes('/') ? ownerOf(repo) : '');
+  const same = (one) => one.owner.toLowerCase() === owner.toLowerCase();
+  const kept = $derived(tokens.find(same) ?? null);
+  const others = $derived(picked === GITHUB && kept ? tokens.filter((one) => !same(one)) : tokens);
   const usable = $derived(
-    picked === GITHUB ? Boolean(repo.trim() && (token.trim() || tokenKept)) : picked === FOLDER ? Boolean(path) : Boolean(picked),
+    picked === GITHUB ? Boolean(repo.trim() && (token.trim() || kept)) : picked === FOLDER ? Boolean(path) : Boolean(picked),
+  );
+  const repoSaid = $derived(forCase ? SAVES_FIELDS.shared : SAVES_FIELDS.repo);
+  /** The walk to a folder, in the words of what it is for. */
+  const walk = $derived(reading ? ['Look in a folder', 'Look here'] : forCase ? ['Where to save this case', 'Save it here'] : ['Where to save your cases', 'Save them here']);
+  const useTitle = $derived(
+    reading ? 'See the cases saved there' : picked === GITHUB ? `Ask GitHub, and save ${forCase ? 'this case' : 'cases'} there if it answers`
+      : forCase ? 'This case alone goes there' : 'Save cases there from now on',
   );
   /** The one chosen no longer answers, and it is still the one picked. */
   const amiss = $derived(chosen && !chosen.ready && picked === rowOf(held) && !refused ? sentence(chosen.error) : '');
@@ -68,7 +83,9 @@
   async function read() {
     failed = '';
     try {
-      take(await readPlaces());
+      const said = await readPlaces();
+      if (forCase) [held, picked] = [said, elsewhere(said)];
+      else take(said);
       // Offered, not kept: a drive that is here, or what works with nothing installed.
       if (onchosen && !picked) picked = drives.find((one) => one.found)?.id ?? GITHUB;
     } catch (error) {
@@ -76,6 +93,12 @@
     }
   }
   onMount(read);
+
+  /** Where one case goes by itself is the analyst's to say: only the kind is offered, the one used already. */
+  function elsewhere(said) {
+    if (said.chosen) return said.chosen.kind === 'github' ? GITHUB : FOLDER;
+    return said.github.tokens.length ? GITHUB : '';
+  }
 
   async function act(work) {
     if (busy) return;
@@ -86,6 +109,8 @@
       await work();
     } catch (error) {
       refused = sentence(error.message);
+      // the token kept is no good there: its field is what comes next
+      if (picked === GITHUB && kept && troubleAsks(error.message, { kind: GITHUB }) === 'token') replacing = true;
     } finally {
       busy = false;
     }
@@ -99,25 +124,30 @@
     else void refreshSaves();
   }
 
-  /** The token is kept apart from the choice, and first: GitHub is asked with it. */
-  async function keepToken() {
-    const typed = token.trim();
-    if (!typed) return;
-    held = { ...held, github: (await setSaveToken(typed)).github };
-    token = '';
-  }
-
+  /** The server asks GitHub with the token typed, and keeps it on a yes. */
   const useGitHub = () => act(async () => {
-    await keepToken();
-    const answer = await checkSaveRepository(repo.trim());
-    if (!answer.ok) throw new Error(answer.sentence);
-    await keep({ kind: 'github', repo: repo.trim() });
+    const place = { kind: 'github', repo: repo.trim() };
+    const answer = await checkPlace({ ...place, token: token.trim(), reading });
+    held = { ...held, github: { ...held.github, tokens: answer.tokens } };
+    [token, replacing] = ['', false];
+    if (forCase) return onchosen(answer.place);
+    await keep(place);
     checked = sentence(answer.sentence);
   });
-  const useFolder = (where) => act(() => keep({ kind: 'folder', path: where }));
-  const forget = () => act(async () => {
-    held = { ...held, ...(await setSaveToken('')) };
+  const useFolder = (where) => act(async () => {
+    const place = { kind: 'folder', path: where };
+    if (forCase) return onchosen((await checkPlace({ ...place, reading })).place);
+    await keep(place);
   });
+  /** Another token for an account or organisation, '' to forget it. Answers whether it was kept. */
+  async function setToken(whose, typed) {
+    let done = false;
+    await act(async () => {
+      held = await setSaveToken(whose, typed);
+      done = true;
+    });
+    return done;
+  }
 
   function use() {
     if (picked === GITHUB) void useGitHub();
@@ -128,6 +158,7 @@
     picked = id;
     refused = '';
     checked = '';
+    replacing = false;
     if (id === FOLDER && !path) picking = pressed;
     else if (!onchosen && id !== GITHUB) use();
   }
@@ -152,10 +183,18 @@
 {#snippet row(id, name, words, { mono = false, off = false } = {})}
   <label class="place" class:off title={off ? `Its app is not on this computer; it shows here once it is` : words}>
     <input type="radio" name="{uid}-place" value={id} checked={picked === id} disabled={off || busy}
-           title={off ? 'Not on this computer' : `Save cases in ${name}`} onchange={() => pick(id)} />
+           title={off ? 'Not on this computer' : reading ? `Look in ${name}` : `Save ${forCase ? 'this case' : 'cases'} in ${name}`} onchange={() => pick(id)} />
     <span class="name">{name}</span>
     <span class="where" class:mono>{words}</span>
   </label>
+{/snippet}
+
+{#snippet steps(all)}
+  <ol>{#each all as step, k (k)}<li>{step}</li>{/each}</ol>
+{/snippet}
+
+{#snippet newToken()}
+  <a href={savesTokenLink(repo)} target="_blank" rel="noopener noreferrer" title="Open github.com with its permission filled in">New token</a>
 {/snippet}
 
 {#if failed}
@@ -165,7 +204,8 @@
 {:else}
   <div class="all" class:asking={onchosen}>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div role="radiogroup" tabindex="-1" aria-label="Where cases are saved" onpointerdown={() => (pressed = true)} onkeydown={(event) => (pressed = event.key === ' ')}>
+    <div role="radiogroup" tabindex="-1" aria-label={reading ? 'Where to look' : forCase ? 'Where this case goes' : 'Where cases are saved'}
+         onpointerdown={() => (pressed = true)} onkeydown={(event) => (pressed = event.key === ' ')}>
       {#each drives as one (one.id)}
         {@render row(one.id, one.name, one.found ? one.path : 'not on this computer', { mono: one.found, off: !one.found })}
       {/each}
@@ -175,51 +215,59 @@
           <button type="button" class="btn btn-sm" title="Walk to the folder" disabled={busy} onclick={() => (picking = true)}>{path ? 'Change…' : 'Choose…'}</button>
         </div>
       {/if}
-      {@render row(GITHUB, 'GitHub', chosen?.kind === 'github' ? chosen.repo : 'a private repository, nothing to install', { mono: chosen?.kind === 'github' })}
+      {@render row(GITHUB, 'GitHub', chosen?.kind === 'github' && !forCase ? chosen.repo : 'a private repository, nothing to install', { mono: chosen?.kind === 'github' && !forCase })}
     </div>
 
     {#if picked === GITHUB}
       <form class="more" onsubmit={(event) => { event.preventDefault(); if (usable) use(); }}>
         <label for="{uid}-repo">Repository</label>
-        <input id="{uid}-repo" class="input" bind:value={repo} placeholder="your-account/{SAVES_REPO}" spellcheck="false" autocomplete="off"
-               maxlength="300" title={SAVES_FIELDS.repo} aria-describedby="{uid}-repo-said" />
-        <p class="hint" id="{uid}-repo-said">{SAVES_FIELDS.repo}</p>
-        <label for="{uid}-token">Token</label>
-        <input id="{uid}-token" class="input" type="password" bind:value={token} spellcheck="false" autocomplete="new-password" maxlength="256"
-               placeholder={tokenKept ? `kept here ${held.github.token.hint}` : 'github_pat_…'} title={SAVES_FIELDS.token}
-               aria-describedby="{uid}-token-said" />
-        <p class="hint" id="{uid}-token-said">{tokenKept ? 'Kept on this computer. Paste a new one to replace it.' : SAVES_FIELDS.token}</p>
-        <details open={!tokenKept && !onchosen}>
-          <summary title="The repository and the token, step by step">How to make them</summary>
-          <ol>{#each SAVES_STEPS as step, k (k)}<li>{step}</li>{/each}</ol>
-          <p class="links">
-            <a href={SAVES_SIGNUP} target="_blank" rel="noopener noreferrer" title="Open github.com to make an account">Sign up</a>
-            <a href={newSavesRepositoryLink(repo)} target="_blank" rel="noopener noreferrer" title="Open github.com with the name and Private filled in">New repository</a>
-            <a href={savesTokenLink(repo)} target="_blank" rel="noopener noreferrer" title="Open github.com with its permission filled in">New token</a>
-          </p>
-          <p class="hint">{SAVES_FREE}</p>
-        </details>
-        <details>
-          <summary title="Share the saves with somebody">For two or three</summary>
-          <p class="hint">{SAVES_SHARED}</p>
-          <ol>{#each SAVES_SHARED_STEPS as step, k (k)}<li>{step}</li>{/each}</ol>
-          <p class="links"><a href={SAVES_ORGANISATIONS} target="_blank" rel="noopener noreferrer" title="Open github.com where an organisation is made">Organizations</a></p>
-        </details>
+        <input id="{uid}-repo" class="input" bind:value={repo} placeholder={forCase ? 'the-organisation/its-repository' : `your-account/${SAVES_REPO}`} spellcheck="false" autocomplete="off"
+               maxlength="300" title={repoSaid} aria-describedby="{uid}-repo-said" />
+        <p class="hint" id="{uid}-repo-said">{repoSaid}</p>
+        <div class="token"><SaveToken {owner} {kept} {busy} bind:token bind:replacing onforget={onchosen ? null : () => setToken(kept.owner, '')} /></div>
+        {#if !forCase}
+          <details open={!kept && !onchosen}>
+            <summary title="The repository and the token, step by step">How to make them</summary>
+            {@render steps(SAVES_STEPS)}
+            <p class="links">
+              <a href={SAVES_SIGNUP} target="_blank" rel="noopener noreferrer" title="Open github.com to make an account">Sign up</a>
+              <a href={newSavesRepositoryLink(repo)} target="_blank" rel="noopener noreferrer" title="Open github.com with the name and Private filled in">New repository</a>
+              {@render newToken()}
+            </p>
+            <p class="hint">{SAVES_FREE}</p>
+          </details>
+        {/if}
+        {#if reading}
+          <details>
+            <summary title="The token it takes, step by step">When somebody shared it with you</summary>
+            {@render steps(SAVES_INVITED_STEPS)}
+            <p class="links">{@render newToken()}</p>
+          </details>
+        {:else}
+          <details>
+            <summary title="Share a case with somebody, step by step">For two or three</summary>
+            <p class="hint">{SAVES_SHARED}</p>
+            {@render steps(SAVES_SHARED_STEPS)}
+            <p class="links">
+              <a href={SAVES_ORGANISATIONS} target="_blank" rel="noopener noreferrer" title="Open github.com where an organisation is made">Organizations</a>
+              {#if forCase}{@render newToken()}{/if}
+            </p>
+          </details>
+        {/if}
         {#if !onchosen}
           <div class="acts">
             <button class="btn btn-sm" type="submit" title="Ask GitHub, and save cases there if it answers" disabled={!usable || busy} aria-busy={busy}>
               <BusyLabel {busy} text="Asking GitHub">Check</BusyLabel>
             </button>
-            {#if tokenKept}<button class="btn btn-ghost btn-sm" type="button" title="Remove the token from this computer" disabled={busy} onclick={forget}>Forget the token</button>{/if}
           </div>
         {/if}
       </form>
     {/if}
 
-    {#if picked && picked !== GITHUB && !onchosen}
+    {#if picked && picked !== GITHUB && (!onchosen || forCase) && !reading}
       <details>
-        <summary title="Share the saves with somebody">For two or three</summary>
-        <p class="hint">{SAVES_DRIVE_SHARED}</p>
+        <summary title="Share a case with somebody, step by step">For two or three</summary>
+        {@render steps(SAVES_DRIVE_STEPS)}
       </details>
     {/if}
 
@@ -228,12 +276,19 @@
 
     {#if onchosen}
       <div class="end">
-        <button type="button" class="btn btn-primary" title={picked === GITHUB ? 'Ask GitHub, and save cases there if it answers' : 'Save cases there from now on'}
+        <button type="button" class="btn btn-primary" title={useTitle}
                 disabled={!usable || busy} aria-busy={busy} onclick={use}>
-          <BusyLabel {busy} text={picked === GITHUB ? 'Asking GitHub' : 'Choosing'}>Use this place</BusyLabel>
+          <BusyLabel {busy} text={picked === GITHUB ? 'Asking GitHub' : 'Choosing'}>{reading ? 'Look there' : 'Use this place'}</BusyLabel>
         </button>
       </div>
     {:else}
+      {#if others.length}
+        <div class="tokens">
+          {#each others as one (one.owner)}
+            <SaveToken owner={one.owner} kept={one} {busy} onkeep={(typed) => setToken(one.owner, typed)} onforget={() => setToken(one.owner, '')} />
+          {/each}
+        </div>
+      {/if}
       <div class="mine">
         <label for="{uid}-me">Your name on the saves</label>
         <input id="{uid}-me" class="input" bind:value={me} maxlength="60" placeholder="optional" autocomplete="off" spellcheck="false"
@@ -249,7 +304,7 @@
 {/if}
 
 {#if picking}
-  <ExportFolderPicker title="Where to save your cases" confirmLabel="Save them here" current={path} onpick={folder} onclose={() => (picking = false)} />
+  <ExportFolderPicker title={walk[0]} confirmLabel={walk[1]} {reading} current={path} onpick={folder} onclose={() => (picking = false)} />
 {/if}
 
 <style>
@@ -357,6 +412,12 @@
     display: flex;
     justify-content: flex-end;
     margin-top: 14px;
+  }
+  .token {
+    margin-top: 8px;
+  }
+  .tokens {
+    margin-top: 12px;
   }
   .mine {
     display: flex;

@@ -39,6 +39,9 @@ class FakeReleases(FakeGitHub):
         #: Where a download is sent, or "" to stream it from api.github.com itself.
         self.redirect = f"https://{FILES}/github-production-release-asset/{{id}}?sig=secret"
         self.may_write = True
+        #: What each token may touch, by owner, once there are several: any other repository is a 404,
+        #: as for a fine-grained token.
+        self.tokens: dict[str, str] = {}
         #: How many assets the list of releases gives of each; a repository could give fewer than all.
         self.embedded = 1000
 
@@ -68,6 +71,8 @@ class FakeReleases(FakeGitHub):
     def handle(self, request: httpx.Request) -> httpx.Response:
         assert request.url.scheme == "https" and TOKEN not in str(request.url)
         host = request.url.host
+        if self.tokens and (refused := self.other_owner(request)) is not None:
+            return refused
         if host == "uploads.github.com":
             self.requests.append(request)
             return self.upload(request)
@@ -77,6 +82,17 @@ class FakeReleases(FakeGitHub):
             assert "authorization" not in request.headers, "the token went to another host"
             return self.bytes(int(request.url.path.rsplit("/", 1)[1]))
         return super().handle(request)
+
+    def other_owner(self, request: httpx.Request) -> httpx.Response | None:
+        """What a token is told of a repository that is not its owner's; None lets the request go on."""
+        whose = {f"Bearer {token}": owner for owner, token in self.tokens.items()}
+        owner = whose.get(request.headers.get("authorization", ""))
+        if owner is None:
+            return None
+        if (asked := re.match(r"/repos/([^/]+)/", request.url.path)) and asked[1].lower() != owner:
+            return httpx.Response(404, json={"message": "Not Found"})
+        request.headers["authorization"] = f"Bearer {TOKEN}"
+        return None
 
     def repo(self, request: httpx.Request, repo: dict[str, Any], tail: str, body: Any) -> httpx.Response:
         full = f"{repo['owner']}/{repo['name']}".lower()

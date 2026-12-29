@@ -15,7 +15,7 @@ import { heldStamp } from './caseStamp.js';
 import { copyText } from './clipboard.js';
 import { onEvent } from './events.js';
 import { flushNotes, letNotesGo } from './notes/noteDoc.svelte.js';
-import { cancelSave, followRun, getTheirs, lookOnline, openOlderSave, readOnline, startSave } from './savesApi.js';
+import { cancelSave, followRun, getTheirs, lookOnline, openOlderSave, readOnline, shareCase, startSave } from './savesApi.js';
 import { sentence } from './saveWords.js';
 import { askBeforeReplacing, openCase, refreshCaseList, reopenCase, toast } from './state.svelte.js';
 
@@ -205,8 +205,8 @@ function follow(run) {
     if (following !== one) return ended;
     following = null;
     saves.run = null;
-    if (ended?.state === 'failed' && !saves.panelOpen && ended.kind === 'save') {
-      toast(`Not saved. ${sentence(ended.error)}`, 'danger', null, {
+    if (ended?.state === 'failed' && !saves.panelOpen && ['save', 'share'].includes(ended.kind)) {
+      toast(`Not ${ended.kind}d. ${sentence(ended.error)}`, 'danger', null, {
         label: 'See', onClick: () => (saves.panelOpen = true),
       });
     }
@@ -216,12 +216,18 @@ function follow(run) {
 }
 
 /** Save the case, and follow it. `password` is for the first save, or once this computer lost the
- *  case's key. Throws when the save could not start. */
-export async function saveNow(password = null) {
+ *  case's key; `place` for a first save that goes elsewhere than the other cases. Throws when the
+ *  save could not start. */
+export const saveNow = (password = null, place = null) => start((id) => startSave(id, password, place));
+
+/** Send this case alone to another place under a new password, and follow it. */
+export const shareNow = (place, password) => start((id) => shareCase(id, place, password));
+
+async function start(press) {
   const id = saves.caseId;
   if (!id) return null;
   saves.ended = null;
-  const run = await startSave(id, password);
+  const run = await press(id);
   return saves.caseId === id ? follow(run) : null;
 }
 

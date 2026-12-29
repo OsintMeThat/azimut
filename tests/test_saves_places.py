@@ -15,7 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from azimut import config
-from azimut.engine import githubpages, publishsecrets
+from azimut.engine import githubpages
 from azimut.engine.saves import format as fmt, github, places
 from azimut.engine.saves.stores import Place
 
@@ -163,6 +163,15 @@ def test_a_folder_in_the_analysts_words(path, name):
     assert places.label(Place("folder", path=path)) == name
 
 
+def test_one_place_typed_in_two_ways(tmp_path):
+    made(tmp_path / "Saves")
+    folder = Place("folder", path=str(tmp_path / "Saves"))
+    assert places.same(folder, Place("folder", path=str(tmp_path / "Saves" / ".." / "Saves")))
+    assert places.same(Place("github", repo="Kestrel/Cases"), Place("github", repo="kestrel/cases"))
+    assert not places.same(Place("github", repo="kestrel/cases"), Place("github", repo="kestrel/other"))
+    assert not places.same(folder, Place("github", repo="kestrel/cases"))
+
+
 # -- choosing a folder ------------------------------------------------------------------------------
 
 
@@ -238,7 +247,7 @@ def fake(client, monkeypatch) -> FakeReleases:
 def test_a_folder_is_chosen_and_says_when_it_is_gone(client, tmp_path):
     before = client.get("/api/saves/places").json()
     assert before["chosen"] is None and before["me"] == "" and before["remind"] == 3
-    assert before["folder_name"] == "Azimut cases" and before["github"] == {"repo": "", "token": {"set": False, "hint": ""}}
+    assert before["folder_name"] == "Azimut cases" and before["github"] == {"repo": "", "tokens": []}
     disk = made(tmp_path / "disk")
     said = client.put("/api/saves/place", json={"kind": "folder", "path": str(disk / "Azimut cases")}).json()
     assert said["chosen"] == {"kind": "folder", "path": str(disk / "Azimut cases"), "name": "Azimut cases",
@@ -254,17 +263,63 @@ def test_a_folder_is_chosen_and_says_when_it_is_gone(client, tmp_path):
 def test_a_repository_is_chosen_without_asking_github(client, fake):
     said = client.put("/api/saves/place", json={"kind": "github", "repo": "https://github.com/kestrel/azimut-cases"}).json()
     assert said["chosen"]["repo"] == said["github"]["repo"] == "kestrel/azimut-cases"
-    assert said["chosen"]["name"] == "GitHub" and not said["chosen"]["ready"] and "token" in said["chosen"]["error"]
-    said = client.put("/api/saves/github/token", json={"token": f" {TOKEN} "}).json()
-    assert said["chosen"]["ready"] and said["github"]["token"] == {"set": True, "hint": "…xxxx"}
+    assert said["chosen"]["name"] == "kestrel/azimut-cases" and not said["chosen"]["ready"] and "token" in said["chosen"]["error"]
+    said = client.put("/api/saves/github/token", json={"owner": "Kestrel", "token": f" {TOKEN} "}).json()
+    assert said["chosen"]["ready"] and said["github"]["tokens"] == [{"owner": "Kestrel", "hint": "…xxxx"}]
     assert TOKEN not in json.dumps(said) and fake.requests == []
 
-    assert client.post("/api/saves/github/check", json={"repo": "kestrel/azimut-cases"}).json()["ok"] is True
-    assert client.post("/api/saves/github/check", json={"repo": "nothing"}).json()["ok"] is False
     assert client.put("/api/saves/place", json={"kind": "github", "repo": "nothing"}).status_code == 400
-    assert client.put("/api/saves/github/token", json={"token": "a\nb"}).status_code == 400
-    assert client.put("/api/saves/github/token", json={"token": ""}).json()["github"]["token"]["set"] is False
-    assert publishsecrets.read(github.SECRET) == ""
+    for owner, token in (("kestrel", "a\nb"), ("", TOKEN), ("no owner", TOKEN)):
+        assert client.put("/api/saves/github/token", json={"owner": owner, "token": token}).status_code == 400
+    said = client.put("/api/saves/github/token", json={"owner": "kestrel", "token": ""}).json()
+    assert said["github"]["tokens"] == [] and github.tokens() == []
+
+
+def test_a_place_is_tried_and_not_chosen(client, fake, tmp_path):
+    """One case can go to a place of its own, so trying it leaves where the others go."""
+    def check(**body):
+        answer = client.post("/api/saves/place/check", json=body)
+        return answer.status_code, answer.json()
+
+    repo = {"kind": "github", "repo": "https://github.com/kestrel/azimut-cases"}
+    assert check(**repo) == (400, {"detail": "paste a token for kestrel first"})
+    assert "refused the token for kestrel" in check(**repo, token="mistyped")[1]["detail"] and github.tokens() == []
+    code, said = check(**repo, token=f" {TOKEN} ")
+    assert code == 200 and "Azimut reaches kestrel/azimut-cases" in said["sentence"]
+    assert said["tokens"] == [{"owner": "kestrel", "hint": "…xxxx"}] and TOKEN not in json.dumps(said)
+    assert said["place"] == {"kind": "github", "repo": "kestrel/azimut-cases", "name": "kestrel/azimut-cases",
+                             "where": "kestrel/azimut-cases"}
+    assert check(**repo)[0] == 200, "the token kept serves"
+    assert check(kind="github", repo="nothing")[0] == 400
+
+    asked = len(fake.requests)
+    disk = made(tmp_path / "disk")
+    code, said = check(kind="folder", path=str(disk / "Azimut cases"))
+    assert code == 200 and said["place"]["where"] == str(disk / "Azimut cases") and said["sentence"] == ""
+    assert check(kind="folder", path=str(tmp_path / "gone"))[0] == 400
+    assert len(fake.requests) == asked and client.get("/api/saves/places").json()["chosen"] is None
+
+
+def test_looking_asks_for_less_than_saving(client, fake, tmp_path):
+    """A case shared for reading alone can be brought back."""
+    def look(**body):
+        answer = client.post("/api/saves/place/check", json={**body, "reading": True})
+        return answer.status_code, answer.json()
+
+    fake.may_write = False
+    repo = {"kind": "github", "repo": "kestrel/azimut-cases", "token": TOKEN}
+    assert "may only read" in client.post("/api/saves/place/check", json=repo).json()["detail"]
+    assert look(**repo)[0] == 200 and [one["owner"] for one in github.tokens()] == ["kestrel"]
+    theirs = made(tmp_path / "Theirs")
+    if os.name == "posix":
+        theirs.chmod(0o500)
+    try:
+        assert look(kind="folder", path=str(theirs))[1]["place"]["name"] == "Theirs"
+        for path in (str(tmp_path / "gone"), ""):
+            assert look(kind="folder", path=path)[0] == 400
+        assert not (tmp_path / "gone").exists()
+    finally:
+        theirs.chmod(0o700)
 
 
 def test_the_name_and_the_reminder(client):
@@ -282,13 +337,14 @@ def test_a_program_chooses_nothing_and_learns_no_account(client, tmp_path):
     outside = TestClient(client.app, base_url="http://127.0.0.1")
     assert outside.get("/api/saves/places").status_code == 403
     for path, body in (("place", {"kind": "folder", "path": str(folder)}), ("preferences", {"me": "x"}),
-                       ("github/token", {"token": "x"})):
+                       ("github/token", {"owner": "a", "token": "x"})):
         assert outside.put(f"/api/saves/{path}", json=body).status_code == 403
-    assert outside.post("/api/saves/github/check", json={"repo": "a/b"}).status_code == 403
+    assert outside.post("/api/saves/place/check", json={"kind": "github", "repo": "a/b"}).status_code == 403
     seen = outside.get(f"/api/cases/{case}/online")
     assert seen.status_code == 200 and "example.org" not in seen.text
     assert client.get(f"/api/cases/{case}/online").json()["place"]["path"] == str(folder)
-    assert outside.get(f"/api/cases/{case}/online/history").status_code == 403
+    for path in ("history", "contents"):
+        assert outside.get(f"/api/cases/{case}/online/{path}").status_code == 403
 
 
 def test_a_program_reading_a_cases_state_asks_github_nothing(client, fake, monkeypatch):

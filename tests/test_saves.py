@@ -231,7 +231,7 @@ def test_a_cut_save_does_not_show_and_the_next_one_goes_on(small, place, monkeyp
     with pytest.raises(OSError):
         save(small, place, PASSWORD)
     assert link.read(small) is None and bringing.look(place) == []
-    vault = packing.sent_vault(link.folder(small) / "sent.json")
+    vault = packing.sent_vault(link.folder(small) / "sent.json", place)
 
     monkeypatch.setattr(FolderStore, "put", real)
     done = save(small, place, PASSWORD)
@@ -239,6 +239,75 @@ def test_a_cut_save_does_not_show_and_the_next_one_goes_on(small, place, monkeyp
     assert done["sent"] < 700_000  # the two packs already there were not sent again
     copy = bring(place, vault, name="Copy")
     assert travelled(copy) == travelled(small)
+
+
+def test_a_cut_share_leaves_the_case_where_it_was_and_goes_on_only_there(small, place, tmp_path, monkeypatch):
+    monkeypatch.setattr(fmt, "PACK_SIZE", 300_000)
+    for index in range(4):
+        (small.path / f"part {index}.bin").write_bytes(os.urandom(250_000))
+    first = save(small, place, PASSWORD)
+    desk, press = (Place("folder", path=str(tmp_path / name)) for name in ("desk", "press"))
+    for one in (desk, press):
+        Path(one.path).mkdir()
+    real, went = FolderStore.put, []
+
+    def put(self, vault, name, source, progress=None):
+        if len(went) == 2:
+            raise OSError("cable pulled")
+        real(self, vault, name, source, progress)
+        went.append(name)
+
+    def share(where: Place, password: str) -> dict:
+        return saving.save(small, run(), place=where, password=password, by="Kestrel", anew=True)
+
+    monkeypatch.setattr(FolderStore, "put", put)
+    with pytest.raises(OSError):
+        share(desk, "for the desk")
+    held = link.read(small)
+    assert held.place == place and held.base == first["save"] and not saving.unsaved(small, held)
+    cut = packing.sent_vault(link.folder(small) / saving.SHARED, desk)
+    assert cut and not packing.sent_vault(link.folder(small) / saving.SHARED, press)
+
+    # an ordinary save in between goes where it always went, and the cut share still serves
+    monkeypatch.setattr(FolderStore, "put", real)
+    (small.path / "more.txt").write_text("more", encoding="utf-8")
+    save(small)
+    assert link.read(small).place == place
+    done = share(desk, "for the desk")
+    assert link.read(small).vault == cut and done["sent"] < 700_000
+    assert not (link.folder(small) / saving.SHARED).exists()
+    copy = bring(desk, cut, "for the desk", name="Copy")
+    assert travelled(copy) == travelled(small)
+
+    # what goes to somebody else goes under a key of its own
+    share(press, "for the press")
+    assert link.read(small).vault != cut
+    with pytest.raises(fmt.WrongPassword):
+        fmt.unlock_key(link.read(small).lock, "for the desk", link.read(small).vault)
+
+
+def test_a_share_that_arrived_unheard_is_found_by_the_next_press_whatever_its_password(small, place, tmp_path, monkeypatch):
+    save(small, place, PASSWORD)
+    desk = Place("folder", path=str(tmp_path / "desk"))
+    Path(desk.path).mkdir()
+    real, left = FolderStore.put, [True]
+
+    def put(self, vault, name, source, progress=None):
+        real(self, vault, name, source, progress)
+        if name.endswith(fmt.SAVE_SUFFIX) and left:
+            left.pop()
+            raise OSError("cable pulled")
+
+    monkeypatch.setattr(FolderStore, "put", put)
+    with pytest.raises(OSError):
+        saving.save(small, run(), place=desk, password="for the desk", by="Kestrel", anew=True)
+    assert link.read(small).place == place
+    done = saving.save(small, run(), place=desk, password="typed again", by="Kestrel", anew=True)
+    held = link.read(small)
+    assert held.place == desk and held.base == done["save"]
+    assert not saving.unsaved(small, held) and status.look(small)["theirs"] is None
+    keys.path().unlink()
+    assert len(bringing.unlock(desk, held.vault, "typed again")["saves"]) == 2
 
 
 def test_two_equal_files_stay_apart_when_one_is_written_while_the_save_goes(small, place, monkeypatch):

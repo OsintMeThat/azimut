@@ -11,7 +11,11 @@ const of = (caseId, tail = '') => `/api/cases/${encodeURIComponent(caseId)}/onli
 export const readOnline = (caseId, { opened = false, ...options } = {}) =>
   api.get(of(caseId, opened ? '?opened=true' : ''), options);
 export const lookOnline = (caseId) => api.post(of(caseId, '/look'), {});
-export const startSave = (caseId, password = null) => api.post(of(caseId, '/save'), { password: password || null });
+/** `place` is where this case goes for its first save, when not where the others do. */
+export const startSave = (caseId, password = null, place = null) => api.post(of(caseId, '/save'), { password: password || null, place });
+/** This case alone, whole and under a new password, to another place it is followed in from then on. */
+export const shareCase = (caseId, place, password) => api.post(of(caseId, '/share'), { place, password });
+export const readContents = (caseId) => api.get(of(caseId, '/contents'));
 export const cancelSave = (caseId) => api.post(of(caseId, '/cancel'), {});
 export const readSaves = (caseId) => api.get(of(caseId, '/history'));
 export const openOlderSave = (caseId, save) => api.post(of(caseId, '/open'), { save });
@@ -31,8 +35,11 @@ export const joinPictureUrl = (caseId, plan, choice, side) =>
 export const readPlaces = () => api.get('/api/saves/places');
 export const choosePlace = (place) => api.put('/api/saves/place', place);
 export const setSavePreferences = (body) => api.put('/api/saves/preferences', body);
-export const setSaveToken = (token) => api.put('/api/saves/github/token', { token });
-export const checkSaveRepository = (repo) => api.post('/api/saves/github/check', { repo });
+/** The token of a GitHub account or organisation, '' to forget it. */
+export const setSaveToken = (owner, token) => api.put('/api/saves/github/token', { owner, token });
+/** Whether a place can be used, without choosing it: `{ kind, path, repo, token, reading }`. A token is
+ *  kept once GitHub answers with it. */
+export const checkPlace = (place) => api.post('/api/saves/place/check', place);
 export const lookInPlace = (place = null) => api.post('/api/saves/look', { place });
 export const unlockSaved = (vault, password, place = null) =>
   api.post('/api/saves/unlock', { vault, password: password || null, place });

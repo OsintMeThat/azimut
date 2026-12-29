@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -97,8 +98,65 @@ def test_a_first_save_needs_a_place_and_a_password(client, case_id, tmp_path):
 def test_a_program_never_sends_a_case_away(client, case_id, place):
     said = {"headers": {"X-Azimut-Plugin": "scout"}}
     assert client.post(f"/api/cases/{case_id}/online/save", json={"password": PASSWORD}, **said).status_code == 403
+    share = {"password": PASSWORD, "place": place.said()}
+    assert client.post(f"/api/cases/{case_id}/online/share", json=share, **said).status_code == 403
     assert client.post("/api/saves/look", json={}, **said).status_code == 403
     assert client.get(f"/api/cases/{case_id}/online", **said).status_code == 200
+
+
+@pytest.fixture()
+def desk(tmp_path) -> Place:
+    folder = tmp_path / "Shared with the desk"
+    folder.mkdir()
+    return Place("folder", path=str(folder))
+
+
+def test_a_first_save_goes_to_a_place_of_its_own(client, case_id, place, desk):
+    answer = client.post(f"/api/cases/{case_id}/online/save", json={"password": PASSWORD, "place": desk.said()})
+    assert ended(client, answer.json())["state"] == "done"
+    assert client.get(f"/api/cases/{case_id}/online").json()["place"]["where"] == desk.path
+    assert places.chosen() == place and not list(Path(place.path).iterdir())
+    other = client.post("/api/cases", json={"name": "Merrow"}).json()["id"]
+    assert client.get(f"/api/cases/{other}/online").json()["place"]["where"] == place.path
+
+
+def test_one_case_is_shared_alone_under_its_own_password(client, case_id, place, desk):
+    url = f"/api/cases/{case_id}/online"
+    body = {"password": "for the desk only", "place": desk.said()}
+    assert client.post(f"{url}/share", json=body).status_code == 409, "it is not saved yet: a first save goes there"
+    saved(client, case_id)
+    weight = client.get(f"{url}/contents").json()
+    assert weight["entries"] == {"media": 1} and weight["bytes"] > 0 and weight["videos"] == 0
+    here = client.post(f"{url}/share", json={**body, "place": place.said()})
+    assert here.status_code == 400 and "there already" in here.json()["detail"]
+    assert client.post(f"{url}/share", json={**body, "password": "short"}).status_code == 400
+
+    kept = {path: path.read_bytes() for path in Path(place.path).rglob("*") if path.is_file()}
+    run = ended(client, client.post(f"{url}/share", json=body).json())
+    assert run["state"] == "done" and run["kind"] == "share" and run["to"] == "Shared with the desk"
+    state = client.get(url).json()
+    assert state["place"]["where"] == desk.path and state["due"] is None and not state["error"]
+    assert places.chosen() == place, "the others still go where they went"
+    assert {path: path.read_bytes() for path in Path(place.path).rglob("*") if path.is_file()} == kept
+
+    # neither password opens the other's saves, and the case goes on in its new place
+    old = client.post("/api/saves/look", json={}).json()["cases"][0]["vault"]
+    new = client.post("/api/saves/look", json={"place": desk.said()}).json()["cases"][0]["vault"]
+    assert old != new
+    from azimut.engine.saves import keys
+
+    keys.path().unlink()
+    for where, vault, password, code in ((desk, new, PASSWORD, 403), (desk, new, body["password"], 200),
+                                         (place, old, body["password"], 403), (place, old, PASSWORD, 200)):
+        said = client.post("/api/saves/unlock", json={"vault": vault, "password": password, "place": where.said()})
+        assert said.status_code == code, said.text
+    client.post(f"/api/cases/{case_id}/media/upload",
+                files={"file": ("pier.png", fullcase._png((90, 70), (4, 5, 6)), "image/png")})
+    workqueue.wait_until_idle(timeout=60)
+    # the key went with the file above, and the password that opens it again is the share's
+    assert client.post(f"{url}/save", json={"password": PASSWORD}).status_code == 403
+    assert saved(client, case_id, body["password"])["to"] == "Shared with the desk"
+    assert {path: path.read_bytes() for path in Path(place.path).rglob("*") if path.is_file()} == kept
 
 
 def test_a_case_is_brought_back_from_its_place(client, case_id, place):

@@ -159,14 +159,14 @@ export const PAGES = {
           lead: 'The first time, choose where your cases go, then a password for this one.',
           marks: [
             { anchor: 'saves.password', title: 'Its password', text: 'One per case, 8 characters or more. Azimut never writes it down, and without it nobody opens the saves, not even you.' },
-            { anchor: 'saves.place', title: 'Where it goes', text: 'The place you chose, for every case. Press it to choose another.' },
-            { anchor: 'saves.press', title: 'Save', text: 'The first save sends the whole case, the next ones only what changed.' },
+            { anchor: 'saves.place', title: 'Where it goes', text: 'The place your cases go. Press it to send this one alone somewhere else.' },
+            { anchor: 'saves.press', title: 'Save', text: 'The first save sends the whole case, videos included, so it can take long. The next ones only send what changed.' },
           ],
         },
       },
       { anchor: 'saves.panel', title: 'What changed', text: 'Everything done since the last save, in words and pictures.' },
       { anchor: 'saves.press', title: 'Save', text: 'Sends what changed. You can go on working, and stop it at any time.' },
-      { anchor: 'saves.options', title: 'Options', text: 'Another password, the place its saves are in, and stopping.' },
+      { anchor: 'saves.options', title: 'Options', text: 'Another password, the place its saves are in, sharing this case alone, and stopping.' },
     ],
     tips: [
       { title: 'What goes', text: 'The whole case folder: media, notes, proofs, every link, and your own files beside azimut/.' },
@@ -186,13 +186,13 @@ export const PAGES = {
       { anchor: 'bring.go', title: 'Bring it back', text: 'Makes it a case here, beside the others. Nothing on this computer is replaced.' },
     ],
     tips: [
-      { title: 'From a folder somebody shared', text: 'Another folder… looks there without changing where your own cases go.' },
+      { title: 'From somebody else’s place', text: 'Another place… looks in a repository or a folder they shared, without changing where your own cases go.' },
       { title: 'Still arriving', text: 'The drive has not brought every file yet. Look again once it has.' },
       { title: 'Made with a newer Azimut', text: 'Update Azimut to open it. A newer Azimut opens every older save.' },
     ],
   },
   'saves-two': {
-    lead: 'Two or three people can work on one case, each on their own computer, by saving it to the same place.',
+    lead: 'Two or three people can work on one case, each on their own computer. Share it from Options, Share this case.',
     shot: 'saves-two',
     marks: [
       { anchor: 'join.said', title: 'What comes in by itself', text: 'Everything only one of you touched is kept, from both sides.' },
@@ -201,8 +201,10 @@ export const PAGES = {
       { anchor: 'join.go', title: 'Put together', text: 'On once every question has an answer. Your version is saved first, so this can be undone.' },
     ],
     tips: [
-      { title: 'Share a drive', text: 'Share the folder your cases are saved in from the drive itself, and give the case’s password. Each of you chooses that folder as the place.' },
-      { title: 'Share on GitHub', text: `Each of you makes a token of your own. ${SAVES_SHARED} The steps are where you choose the place, under For two or three.` },
+      { title: 'One case, one place', text: 'Share this case sends it alone to a repository or a folder of its own, under a new password. Your other cases, and the saves made so far, stay where they are.' },
+      { title: 'On a drive', text: 'Make a folder for the case, share it from the drive itself, then share the case there. The others choose that folder in Bring a case back, Another place.' },
+      { title: 'On GitHub', text: `${SAVES_SHARED} The steps are where you choose the place, under For two or three.` },
+      { title: 'Several organisations', text: 'A GitHub token works for one account or one organisation. Azimut keeps one for each, and takes the right one by the repository’s name.' },
       { title: 'Get it', text: 'When you changed nothing since, the other’s work comes into your case in one press.' },
       { title: 'Put together, then save', text: 'The case made of both is yours until you save it. The other person then gets it.' },
       { title: 'Say who you are', text: 'Settings, Storage takes the name your saves carry.' },
@@ -431,7 +433,7 @@ export const PAGES = {
     shot: 'settings-storage',
     marks: [
       { anchor: 'settings.workspace', title: 'Workspace folder', text: 'Where every case is kept. Pick another folder, then use it or move every case there.' },
-      { anchor: 'settings.saves', title: 'Case saves', text: 'Where Save online sends your cases, the name your saves carry, and when to be reminded.' },
+      { anchor: 'settings.saves', title: 'Case saves', text: 'Where Save online sends your cases, the GitHub tokens kept, the name your saves carry, and when to be reminded.' },
       { anchor: 'settings.export-folders', title: 'Export folders', text: 'Where each kind of export is written, the case’s exports folder until you choose.' },
       { anchor: 'settings.backup', title: 'Settings backup', text: 'Settings, keys, templates, icons, fonts, your logo and signature in one file. It holds your keys, so keep it private.' },
     ],

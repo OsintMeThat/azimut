@@ -1,9 +1,10 @@
 <script>
   /**
-   * *Bring a case back*: the cases saved in the chosen place, or in another folder somebody
-   * shared; the password of a locked one; then its name, its pictures and its saves, and the one
-   * picked comes back beside the other cases. Opened from the case switcher and from what a tool
-   * shows with no case, mounted once by the switcher (`lib/bringCase.svelte.js`).
+   * *Bring a case back*: the cases saved in the chosen place, or in another one somebody shared;
+   * the password of a locked one; then its name, its pictures and its saves, and the one picked
+   * comes back beside the other cases. Looking somewhere never chooses it for the analyst's own
+   * cases. Opened from the case switcher and from what a tool shows with no case, mounted once by
+   * the switcher (`lib/bringCase.svelte.js`).
    */
   import { onMount } from 'svelte';
   import { bring, closeBringCase, forgetBringing, startBringing, stopBringing } from '../../lib/bringCase.svelte.js';
@@ -13,7 +14,6 @@
   import { lookInPlace, readPlaces, unlockSaved } from '../../lib/savesApi.js';
   import { openCase, uiState } from '../../lib/state.svelte.js';
   import BusyLabel from '../BusyLabel.svelte';
-  import ExportFolderPicker from '../ExportFolderPicker.svelte';
   import Icon from '../Icon.svelte';
   import Modal from '../Modal.svelte';
   import CoverMosaic from './CoverMosaic.svelte';
@@ -23,10 +23,9 @@
   /** How many cases show their pictures in the list: the server keeps eight open at once. */
   const PREVIEWS = 6;
 
-  /** place: choosing where cases are saved · list · lock: its password · saves: which one. */
+  /** place: choosing where to look · list · lock: its password · saves: which one. */
   let step = $state('list');
-  /** The folder looked in instead of the chosen place, as the server takes one, or null. */
-  let elsewhere = $state(null);
+  let own = $state(null); // where the analyst's own cases are saved, or null
   let place = $state(null); // the place just read, as the server says it
   let rows = $state(null); // the cases in it, null until read
   let looking = $state(false);
@@ -39,7 +38,6 @@
   let opening = $state(false);
   let refused = $state('');
   let picked = $state('');
-  let picking = $state(false); // choosing another folder
 
   const running = $derived(bring.run?.state === 'running');
   const failed = $derived(bring.run?.state === 'failed' ? bring.run.error : '');
@@ -64,9 +62,9 @@
     const mine = (turn += 1);
     looking = true;
     try {
-      const places = await readPlaces();
+      own = (await readPlaces()).chosen;
       if (mine !== turn) return;
-      if (!places.chosen) step = 'place';
+      if (!own && !bring.elsewhere) step = 'place';
       else await look();
     } catch (error) {
       if (mine === turn) trouble = sentence(error.message);
@@ -79,7 +77,7 @@
     const mine = (turn += 1);
     [looking, trouble, rows, previews, step] = [true, '', null, {}, 'list'];
     try {
-      const found = await lookInPlace(elsewhere);
+      const found = await lookInPlace($state.snapshot(bring.elsewhere));
       if (mine !== turn) return;
       [place, rows] = [found.place, found.cases];
       // one case, and locked: its password is all there is to ask
@@ -98,7 +96,7 @@
     if (place?.kind !== 'folder') return;
     for (const one of rows.filter((found) => found.known).slice(0, PREVIEWS)) {
       try {
-        const said = await unlockSaved(one.vault, null, elsewhere);
+        const said = await unlockSaved(one.vault, null, $state.snapshot(bring.elsewhere));
         if (mine !== turn) return;
         previews[one.vault] = said.cover;
       } catch {
@@ -120,7 +118,7 @@
     [opening, refused] = [true, ''];
     if (step !== 'saves') given = step === 'lock' ? password : null;
     try {
-      const said = await unlockSaved(row.vault, given, elsewhere);
+      const said = await unlockSaved(row.vault, given, $state.snapshot(bring.elsewhere));
       if (mine !== turn) return;
       wasLocked = step === 'lock';
       opened = said;
@@ -164,13 +162,9 @@
     [uiState.settingsTab, uiState.tool] = ['system', 'settings'];
   }
 
-  function lookIn(path) {
-    [picking, elsewhere] = [false, { kind: 'folder', path }];
-    void look();
-  }
-
-  function lookInChosen() {
-    elsewhere = null;
+  /** Look in a place, or where the analyst's own cases are saved. */
+  function lookIn(one) {
+    bring.elsewhere = one && (one.kind === 'github' ? { kind: 'github', repo: one.repo } : { kind: 'folder', path: one.path });
     void look();
   }
 
@@ -219,12 +213,12 @@
   {:else if step === 'place'}
     <div class="in">
       <h3>Bring a case back</h3>
-      <p>Say where your cases are saved, or the folder somebody shared with you.</p>
-      <div class="places"><SavePlaces onchosen={() => { elsewhere = null; void look(); }} /></div>
+      <p>Where is it saved? In a repository or a folder somebody shared with you, or where you saved it yourself.</p>
+      <div class="places"><SavePlaces forCase reading except={own?.where} onchosen={lookIn} /></div>
       <div class="end">
-        <button class="btn btn-ghost left" title="Look in one folder without choosing it for your own saves" onclick={() => (picking = true)}>
-          Look in one folder…
-        </button>
+        {#if own}
+          <button class="btn btn-ghost left" title="Look where your own cases are saved" onclick={() => lookIn(null)}><Icon name="chevronLeft" size={14} /> Your place</button>
+        {/if}
         <span></span>
         <button class="btn" title="Put this window away" onclick={closeBringCase}>Cancel</button>
       </div>
@@ -265,11 +259,11 @@
       {/if}
       {#if refused}{@render troubled(refused)}{/if}
       <div class="end">
-        <button class="btn btn-ghost left" title="Look in a folder somebody shared, or on another disk" onclick={() => (picking = true)}>
-          Another folder…
+        <button class="btn btn-ghost left" title="Look in a repository or a folder somebody shared, or on another disk" onclick={() => (step = 'place')}>
+          Another place…
         </button>
-        {#if elsewhere}
-          <button class="btn btn-ghost" title="Look where your own cases are saved" onclick={lookInChosen}>Your place</button>
+        {#if bring.elsewhere && own}
+          <button class="btn btn-ghost" title="Look where your own cases are saved" onclick={() => lookIn(null)}>Your place</button>
         {/if}
         <span></span>
         {#if trouble || (rows && !rows.length)}
@@ -331,10 +325,6 @@
     {/if}
   {/if}
 </Modal>
-
-{#if picking}
-  <ExportFolderPicker title="Look in a folder" confirmLabel="Look here" reading onpick={lookIn} onclose={() => (picking = false)} />
-{/if}
 
 <style>
   .in { display: block; min-height: 0; padding: 16px 18px 16px; overflow: auto; }

@@ -636,7 +636,8 @@ next.json         # the same for a save on its way, until it is known to be in i
 <save id>.db      # that save's database: what is left to save is counted from it, asking no place
 records/          # the records read so far, still sealed
 hashes.json       # each file's hash, by path, size and time
-sent.json         # what an interrupted save had sent, so the next one sends the rest
+sent.json         # what an interrupted save had sent and to which place, so the next one sends the rest
+share.json        # the same for the case on its way to a place of its own
 stamp             # changed each time a save is brought into the case, for the pages that read it before
 work/             # files on their way, emptied at each run
 join/             # what another person's save brings, fetched and checked, until it is in the case

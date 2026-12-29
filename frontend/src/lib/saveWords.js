@@ -152,7 +152,7 @@ export function runShare(run) {
   return run?.total > 0 ? Math.min(1, Math.max(0, run.done / run.total)) : null;
 }
 
-const RUN_VERBS = { save: 'Saving', get: 'Getting it', join: 'Putting together', bring: 'Bringing it back' };
+const RUN_VERBS = { save: 'Saving', share: 'Sharing', get: 'Getting it', join: 'Putting together', bring: 'Bringing it back' };
 
 /** The button's words while a run goes: "Saving 43%". */
 export function runWords(run) {
@@ -175,9 +175,14 @@ export function stageWords(run, placeName = '') {
   }
 }
 
-/** "in Google Drive", "on GitHub", "" for a place with no name. */
-export function placeSaid(name) {
-  return name ? `${name === 'GitHub' ? 'on' : 'in'} ${name}` : '';
+/** "in Google Drive", "in kestrel/azimut-cases", "" for a place with no name. */
+export const placeSaid = (name) => (name ? `in ${name}` : '');
+
+/** Why a whole case takes long to send, and that it does once: `contents` is the server's. */
+export function wholeWords(contents) {
+  const { bytes = 0, videos = 0 } = contents ?? {};
+  const mostly = videos * 2 > bytes && videos >= 1024 * 1024 ? `, ${sizeSaid(videos)} of it videos` : '';
+  return `The whole case goes once${mostly}. After that, a save only sends what changed.`;
 }
 
 /** What a finished save says: every file counted against what the case held. */
@@ -197,12 +202,12 @@ export function saveLine(save) {
 
 /**
  * What a trouble with the place asks of the analyst: the case's `password` once more on this
- * computer, the `settings` that hold GitHub's token, the `place` chosen again, or only to look
- * `again`, for a network or a disk that comes back by itself.
+ * computer, a `token` GitHub takes, the `place` chosen again, or only to look `again`, for a
+ * network or a disk that comes back by itself.
  */
 export function troubleAsks(error, place) {
   if (/password again/.test(error)) return 'password';
-  if (place?.kind === 'github') return /token/.test(error) && !/hourly/.test(error) ? 'settings' : 'again';
+  if (place?.kind === 'github') return /token/.test(error) && !/hourly/.test(error) ? 'token' : 'again';
   return /^the folder .* is not there/i.test(error) ? 'place' : 'again';
 }
 

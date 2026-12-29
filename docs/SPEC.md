@@ -272,7 +272,7 @@ proof for publication.
 | ✅ **Wall** | The case's people, units and families on one canvas at any day: a free wall of cards, an order of battle or a family tree, with symbols, crests, leaders, bases, counted losses and the source of each tie, made by hand from a bar of buttons and sent or brought in as a file. |
 | ✅ **Who is seen in a proof** | Geo Proof files the people, units and vehicles a proof shows, and a loss it proves counts in the unit's. |
 | ✅ **Scout in one press** | Its bubble shows before the plugin is there: a press says what it does and needs, then downloads the signed plugin and switches it on. A newer Scout is told, and the public one updates in one press. |
-| ✅ **Save online** | Saves a whole case, locked with its own password, to a folder a drive sends on or to a private GitHub repository, counts what is left to save, and brings a case back on another computer beside the ones there. |
+| ✅ **Save online** | Saves a whole case, locked with its own password, to a folder a drive sends on or to a private GitHub repository, counts what is left to save, shares one case alone under a password of its own, and brings a case back on another computer beside the ones there. |
 | ✅ **One case for two or three** | Says who saved what since, and puts two people's work together: what is new comes in alone, and the analyst chooses only where both changed the same thing. |
 
 ---
@@ -600,9 +600,11 @@ stops making sense.
   `githubusercontent.com`), asked without the token, and any other address is refused. Whether
   the repository is private is asked each time it is opened: a public one is never written to,
   and said, though its saves can still be brought back. The one thing deleted is an upload of
-  Azimut's own that GitHub kept half way. The token is a fine-grained one limited to that
-  repository (Contents, Read and write), kept apart from the website's in `publishing.json`,
-  out of the backup and never sent back to the browser beyond its last four characters.
+  Azimut's own that GitHub kept half way. The tokens are fine-grained ones (Contents, Read and write), one per
+  account or organisation since GitHub limits each to a single owner, kept apart from the
+  website's in `publishing.json`, out of the backup and never sent back to the browser beyond
+  their last four characters. One case can be shared alone: it goes whole to another place under
+  a key of its own, so its password opens nothing saved before.
   Accepted risks: whoever reaches the place without the password sees each case's random id,
   how many files it has there, their sizes and times, when each save was made and with which
   Azimut, and on GitHub the account behind it; they can delete saves, or take the last ones

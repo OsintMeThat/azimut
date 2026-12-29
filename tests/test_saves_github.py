@@ -17,7 +17,7 @@ import pytest
 import fullcase
 from azimut import config
 from azimut.engine import githubpages, publishsecrets, workqueue
-from azimut.engine.saves import bringing, format as fmt, github, link, runs, saving, scan, status
+from azimut.engine.saves import bringing, format as fmt, github, link, places, runs, saving, scan, status
 from azimut.engine.saves.stores import Place, PlaceGone, open_store
 from azimut.workspace import Case
 
@@ -48,7 +48,7 @@ def fake(client, monkeypatch, waited) -> FakeReleases:
     stand_in.make()
     real = githubpages.client
     monkeypatch.setattr(githubpages, "client", lambda transport=None: real(stand_in.transport()))
-    publishsecrets.write(github.SECRET, TOKEN)
+    github.keep_token("kestrel", TOKEN)
     return stand_in
 
 
@@ -344,8 +344,6 @@ def test_a_public_repository_gets_nothing_and_is_still_read(fake, small):
 
 
 def test_the_first_save_of_a_case_is_refused_before_it_is_read(client, fake, small):
-    from azimut.engine.saves import places
-
     fake.make(private=False)
     places.choose(PLACE)
     answer = client.post(f"/api/cases/{small.id}/online/save", json={"password": PASSWORD})
@@ -360,12 +358,12 @@ def test_a_token_that_only_reads_says_what_to_give_it(fake, tmp_path):
 
 
 @pytest.mark.parametrize(("token", "repo", "said"), [
-    ("", REPO, "needs a GitHub token"),
-    ("another", REPO, "refused the token"),
+    ("", REPO, "holds no GitHub token for kestrel; paste one"),
+    ("another", REPO, "refused the token for kestrel"),
     (TOKEN, "kestrel/elsewhere", "check its name"),
 ])
 def test_a_place_that_does_not_open_says_why(fake, token, repo, said):
-    publishsecrets.write(github.SECRET, token)
+    github.keep_token("kestrel", token)
     with pytest.raises(PlaceGone, match=said):
         open_store(Place("github", repo=repo))
 
@@ -477,6 +475,7 @@ def test_a_repository_that_reads_as_none_is_refused(typed):
 
 
 def test_check_says_in_one_sentence_whether_it_will_work(fake):
+    github.keep_token("desk", TOKEN)
     assert github.check(REPO) == (True, "Azimut reaches kestrel/azimut-cases, a private repository, as kestrel")
     assert fake.seen("POST", ".*") == fake.seen("PUT", ".*") == 0
     fake.make("kestrel/open", private=False)
@@ -488,13 +487,59 @@ def test_check_says_in_one_sentence_whether_it_will_work(fake):
         assert not ok and said in sentence, sentence
     fake.may_write = False
     assert "may only read" in github.check(REPO)[1]
-    publishsecrets.write(github.SECRET, "")
-    assert github.check(REPO) == (False, "paste a token first")
+    github.keep_token("kestrel", "")
+    assert github.check(REPO) == (False, "paste a token for kestrel first")
+    fake.may_write = True
+    assert github.check(REPO, f" {TOKEN} ")[0] and github.token_for(REPO) == "", "a check keeps nothing"
 
 
 def test_the_token_is_kept_apart_from_the_websites(client):
     publishsecrets.write("github", "for the website")
-    publishsecrets.write(github.SECRET, TOKEN)
-    assert publishsecrets.read("github") == "for the website" and publishsecrets.read(github.SECRET) == TOKEN
+    github.keep_token("kestrel", TOKEN)
+    assert publishsecrets.read("github") == "for the website" and github.token_for(REPO) == TOKEN
     assert TOKEN not in client.get("/api/settings/export").text
     assert TOKEN not in (config.settings_dir() / "settings.json").read_text(encoding="utf-8")
+
+
+def test_each_account_and_organisation_has_its_token(fake, tmp_path):
+    """GitHub limits a token to one owner, so a case shared in an organisation needs a second one."""
+    other = "github_pat_22" + "y" * 80
+    fake.tokens = {"kestrel": TOKEN, "desk": other}
+    fake.make("Desk/quay-7")
+    assert github.token_for("Desk/quay-7") == ""
+    with pytest.raises(PlaceGone, match="no GitHub token for Desk"):
+        open_store(Place("github", repo="Desk/quay-7"))
+    github.keep_token("Desk", other)
+    for repo in (REPO, "desk/quay-7", "Desk/quay-7"):
+        name, source = file_of(tmp_path)
+        open_store(Place("github", repo=repo)).put(VAULT, name, source)
+    assert [one["owner"] for one in github.tokens()] == ["Desk", "kestrel"]
+    assert [one["hint"] for one in github.tokens()] == ["…yyyy", "…xxxx"]
+    github.keep_token("desk", "")
+    assert [one["owner"] for one in github.tokens()] == ["kestrel"] and github.token_for(REPO) == TOKEN
+    for owner in ("", "not an owner"):
+        with pytest.raises(fmt.SaveError):
+            github.keep_token(owner, TOKEN)
+
+
+def test_the_token_kept_before_goes_to_the_chosen_repositorys_owner(fake):
+    github.keep_token("kestrel", "")
+    publishsecrets.write(github.SECRET, TOKEN)
+    assert github.tokens() == [] and publishsecrets.read(github.SECRET) == TOKEN, "whose it is is not known yet"
+    places.choose(PLACE)
+    assert [one["owner"] for one in github.tokens()] == ["kestrel"] and github.token_for(REPO) == TOKEN
+    assert publishsecrets.read(github.SECRET) == ""
+
+
+def test_a_case_leaves_a_repository_for_another_and_the_first_keeps_its_saves(fake, small):
+    fake.make("desk/quay-7")
+    github.keep_token("desk", TOKEN)
+    first = save(small, first=True)
+    before = fake.whole()
+    there = Place("github", repo="desk/quay-7")
+    done = saving.save(small, run(), place=there, password="another harbour", by="Kestrel", anew=True)
+    assert done["files"] == done["expected"] and fake.whole() == before
+    held = link.read(small)
+    assert held.place == there and held.base == done["save"] != first["save"]
+    said = bringing.unlock(there, held.vault, "another harbour")
+    assert [one["parents"] for one in said["saves"]] == [[]]

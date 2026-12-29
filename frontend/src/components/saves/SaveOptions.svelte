@@ -1,7 +1,8 @@
 <script>
   /**
    * What is seldom touched about a case's saves: another password for the next ones, whether GitHub
-   * is asked as the case opens, where they are, and stopping. Each says what it leaves alone.
+   * is asked as the case opens, where they are, sharing this case alone, and stopping. Each says
+   * what it leaves alone.
    */
   import { changeSavePassword, stopSaving, watchSaves } from '../../lib/savesApi.js';
   import { refreshSaves } from '../../lib/saves.svelte.js';
@@ -9,7 +10,7 @@
   import { toast } from '../../lib/state.svelte.js';
   import SavePassword from './SavePassword.svelte';
 
-  let { caseId, state: now, onmoved, onsettings, onstopped } = $props();
+  let { caseId, state: now, onmoved, onshare, onsettings, onstopped } = $props();
 
   let password = $state('');
   let changing = $state(false);
@@ -82,6 +83,12 @@
       Look when this case opens
     </label>
   {/if}
+</section>
+
+<section>
+  <p class="name">Share this case</p>
+  <p class="note">It goes alone to a place of its own, under a new password. Your other cases stay where they are.</p>
+  <button class="btn btn-sm" title="Choose a repository or a folder for this case alone" onclick={onshare}>Share this case…</button>
 </section>
 
 <section>

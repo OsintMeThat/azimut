@@ -10,7 +10,8 @@
                        the case stood on when it left (`after`)
     records/           the records already read, sealed as they are, so each is fetched once
     hashes.json        the hashes already taken, by path, size and time
-    sent.json          what an interrupted save had already sent (`saving`)
+    sent.json          what an interrupted save had already sent (`saving`), share.json for one on
+                       its way to another place
     work/              files on their way, emptied at each run
 
 `link.json` is written last and names the pair it goes with, so a cut leaves the previous one whole.
@@ -146,19 +147,26 @@ def expected(case: "Case", place: Place) -> Link | None:
     link, said = _read(folder(case) / "next.json")
     if link is None or link.place != place or said.get("after") != (held.parents if held is not None else []):
         return None
-    return link if held is None else replace(link, lock=held.lock, watch=held.watch)
+    return link if held is None or held.vault != link.vault else replace(link, lock=held.lock, watch=held.watch)
 
 
 def settle(case: "Case", link: Link) -> None:
     """Stand on the save that was expected. Done twice, by the save itself and by a look that found it
-    first, it changes nothing."""
-    home = folder(case)
+    first, it changes nothing. On another vault than before, what was kept of the old one goes: its
+    records, what was on its way there, and what a joining had read."""
+    home, held = folder(case), read(case)
     _write(home / "next.json", link)
     _replace_with_retry(home / "next.json", home / "link.json")
     base = _read(home / "link.json")[0]
     for path in home.iterdir():
         if path.suffix in (".json", ".db") and SAVE_ID.match(path.stem) and base is not None and path.stem != base.base:
             path.unlink(missing_ok=True)
+    if held is not None and base is not None and held.vault != base.vault:
+        (home / "sent.json").unlink(missing_ok=True)
+        shutil.rmtree(home / "join", ignore_errors=True)
+        for path in (home / "records").glob("*"):
+            if path.stem != base.base:
+                path.unlink(missing_ok=True)
 
 
 def base_tree(case: "Case", link: Link) -> Tree | None:

@@ -309,7 +309,7 @@ when exchanging two things does as well.
 ## Cases saved online
 
 Sending a case away, and bringing one back, is the analyst's own press in Azimut. A program is
-refused with 403 whatever it asks: saving, bringing in what another person saved, looking in a
+refused with 403 whatever it asks: saving, sharing a case, bringing in what another person saved, looking in a
 place, listing, opening or following a case's saves, the password, and every route under
 `/api/saves/places`, `/place`, `/preferences` and `/github/`, reading included, since a drive's folder can carry the account's address. A plugin's panel is a
 program here too.

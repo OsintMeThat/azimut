@@ -51,11 +51,6 @@ class Password(BaseModel):
     password: str = Field(min_length=1, max_length=fmt.MAX_PASSWORD)
 
 
-class Save(BaseModel):
-    #: Only for the first save of a case, and again when this computer lost its key.
-    password: str | None = Field(default=None, max_length=fmt.MAX_PASSWORD)
-
-
 class Watch(BaseModel):
     watch: bool
 
@@ -74,6 +69,17 @@ class PlaceBody(BaseModel):
         if found is None:
             raise HTTPException(status_code=400, detail="choose where to save first")
         return found
+
+
+class Save(BaseModel):
+    #: Only for the first save of a case, and again when this computer lost its key.
+    password: str | None = Field(default=None, max_length=fmt.MAX_PASSWORD)
+    #: Where this case goes for its first save, when not where the others do.
+    place: PlaceBody | None = None
+
+
+class Share(Password):
+    place: PlaceBody
 
 
 class Look(BaseModel):
@@ -104,7 +110,7 @@ def read_state(case_id: str, request: Request, opened: bool = False) -> dict[str
 
 
 def _quiet(run: dict[str, Any]) -> dict[str, Any]:
-    return {**run, "error": SEEN_IN_AZIMUT if run["error"] else ""}
+    return {**run, "to": "", "error": SEEN_IN_AZIMUT if run["error"] else ""}
 
 
 def _for_program(case: Case, said: dict[str, Any]) -> dict[str, Any]:
@@ -133,27 +139,59 @@ def save(case_id: str, body: Save) -> dict[str, Any]:
     if case.is_scratch:
         raise HTTPException(status_code=409, detail="name this session as a case first, then save it")
     held = link.read(case)
-    place = places.chosen()
     try:
-        if held is None:
-            if place is None:
-                raise SaveError("choose where to save first")
-            fmt.check_password(body.password or "")
-            open_store(place, writing=True).close()  # said now rather than after the case is read
-        elif body.password and keys.read(held.vault) is None:
-            keys.keep(held.vault, fmt.unlock_key(held.lock, body.password, held.vault))
-
-        def work(run: runs.Run) -> dict[str, Any]:
-            try:
-                return saving.save(case, run, place=place, password=body.password, by=places.my_name())
-            finally:
-                status.forget(case.id)
-                tell(case.id)
-
-        run = runs.start("save", work, case_id=case.id)
+        if held is not None:
+            if body.password and keys.read(held.vault) is None:
+                keys.keep(held.vault, fmt.unlock_key(held.lock, body.password, held.vault))
+            return _start(case, held.place, body.password)
+        place = _checked(body.place) if body.place is not None else places.chosen()
+        if place is None:
+            raise SaveError("choose where to save first")
+        fmt.check_password(body.password or "")
+        open_store(place, writing=True).close()  # said now rather than after the case is read
+        return _start(case, place, body.password)
     except SaveError as exc:
         raise refused(exc) from exc
-    return run.said()
+
+
+def _checked(body: PlaceBody) -> Place:
+    return places.asked(body.kind, body.path, body.repo)
+
+
+def _start(case: Case, place: Place, password: str | None, *, anew: bool = False) -> dict[str, Any]:
+    def work(run: runs.Run) -> dict[str, Any]:
+        try:
+            return saving.save(case, run, place=place, password=password, by=places.my_name(), anew=anew)
+        finally:
+            status.forget(case.id)
+            tell(case.id)
+
+    return runs.start("share" if anew else "save", work, case_id=case.id, to=places.label(place)).said()
+
+
+@case_router.get("/contents", dependencies=PRESS)
+def read_contents(case_id: str) -> dict[str, Any]:
+    """What the whole case would send, for one about to go somewhere else."""
+    return status.contents(get_case(case_id))
+
+
+@case_router.post("/share", dependencies=PRESS)
+def share(case_id: str, body: Share) -> dict[str, Any]:
+    """Send this case alone to another place, whole and under a password of its own, and follow it
+    there. The saves made so far stay where they are, and so does where the other cases go."""
+    case = get_case(case_id)
+    held = link.read(case)
+    if held is None:
+        raise HTTPException(status_code=409, detail="this case is not saved online")
+    try:
+        place = _checked(body.place)
+        if places.same(place, held.place):
+            raise SaveError("this case is saved there already; choose another place")
+        fmt.check_password(body.password)
+        open_store(place, writing=True).close()
+        return _start(case, place, body.password, anew=True)
+    except SaveError as exc:
+        raise refused(exc) from exc
 
 
 @case_router.post("/cancel")

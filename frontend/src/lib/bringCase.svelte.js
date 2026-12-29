@@ -12,6 +12,9 @@ export const bring = $state({
   /** The case being brought: its name and its pictures, for a dialog opened again meanwhile. */
   name: '',
   cover: [],
+  /** The place looked in last instead of the analyst's own, as the server takes one, or null: a
+   *  shared repository is not typed again each time the dialog opens. */
+  elsewhere: null,
 });
 
 export function openBringCase() {

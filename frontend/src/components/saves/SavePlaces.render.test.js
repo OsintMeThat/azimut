@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 
-const NONE = { places: [], chosen: null, me: '', remind: 3, folder_name: 'Azimut cases', github: { repo: '', token: { set: false, hint: '' } } };
+const NONE = { places: [], chosen: null, me: '', remind: 3, folder_name: 'Azimut cases', github: { repo: '', tokens: [] } };
 const WINDOWS = {
   ...NONE,
   places: [
@@ -12,19 +12,28 @@ const WINDOWS = {
   ],
 };
 let server;
-const nameOf = (place) => (place.kind === 'github' ? 'GitHub' : 'OneDrive');
+const nameOf = (place) => (place.kind === 'github' ? place.repo : 'OneDrive');
+const shown = (place) => ({ ...place, name: nameOf(place), where: place.path ?? place.repo });
 const readPlaces = vi.fn(async () => server);
 const choosePlace = vi.fn(async (place) => {
-  server = { ...server, chosen: { ...place, name: nameOf(place), where: place.path ?? place.repo, ready: true, error: '' } };
+  server = { ...server, chosen: { ...shown(place), ready: true, error: '' } };
   return server;
 });
-const setSaveToken = vi.fn(async (token) => {
-  server = { ...server, github: { ...server.github, token: { set: Boolean(token), hint: token ? `…${token.slice(-4)}` : '' } } };
-  return server;
-});
+/** The tokens kept, `token` being `owner`'s from then on, or forgotten. */
+const keeping = (owner, token) => {
+  const rest = server.github.tokens.filter((one) => one.owner !== owner);
+  return token ? [...rest, { owner, hint: `…${token.slice(-4)}` }] : rest;
+};
+const setSaveToken = vi.fn(async (owner, token) => (server = { ...server, github: { ...server.github, tokens: keeping(owner, token) } }));
 const setSavePreferences = vi.fn(async (body) => (server = { ...server, ...body }));
-const checkSaveRepository = vi.fn(async (repo) => ({ ok: true, sentence: `Azimut reaches ${repo}, a private repository` }));
-vi.mock('../../lib/savesApi.js', () => ({ readPlaces, choosePlace, setSaveToken, setSavePreferences, checkSaveRepository }));
+const checkPlace = vi.fn(async ({ kind, path, repo, token }) => {
+  if (token) server = { ...server, github: { ...server.github, tokens: keeping(repo.split('/')[0], token) } };
+  return {
+    place: shown(kind === 'github' ? { kind, repo } : { kind, path }), tokens: server.github.tokens,
+    sentence: repo ? `Azimut reaches ${repo}, a private repository` : '',
+  };
+});
+vi.mock('../../lib/savesApi.js', () => ({ readPlaces, choosePlace, setSaveToken, setSavePreferences, checkPlace }));
 const refreshSaves = vi.fn(async () => {});
 vi.mock('../../lib/saves.svelte.js', () => ({ refreshSaves }));
 vi.mock('../../lib/exportDest.js', () => ({
@@ -64,7 +73,7 @@ async function pick(id, { byKey = false } = {}) {
 }
 
 beforeEach(() => {
-  for (const mock of [readPlaces, choosePlace, setSaveToken, setSavePreferences, checkSaveRepository, refreshSaves]) mock.mockClear();
+  for (const mock of [readPlaces, choosePlace, setSaveToken, setSavePreferences, checkPlace, refreshSaves]) mock.mockClear();
 });
 afterEach(() => {
   if (live) unmount(live);
@@ -132,27 +141,26 @@ describe('another folder', () => {
 });
 
 describe('GitHub', () => {
-  it('is asked at the press, with the token kept first, and chosen on a yes', async () => {
+  it('is asked at the press, with the token typed, and chosen on a yes', async () => {
     await show(NONE);
     await pick('github');
-    expect(checkSaveRepository).not.toHaveBeenCalled();
+    expect(checkPlace).not.toHaveBeenCalled();
     const [repo, token] = document.querySelectorAll('form .input');
     expect(press('Check').disabled).toBe(true);
     await type(repo, ' kestrel/azimut-cases ');
     await type(token, 'github_pat_secret1234');
     press('Check').click();
     await settle();
-    expect(setSaveToken).toHaveBeenCalledWith('github_pat_secret1234');
-    expect(checkSaveRepository).toHaveBeenCalledWith('kestrel/azimut-cases');
+    expect(checkPlace).toHaveBeenCalledWith({ kind: 'github', repo: 'kestrel/azimut-cases', token: 'github_pat_secret1234', reading: false });
     expect(choosePlace).toHaveBeenCalledWith({ kind: 'github', repo: 'kestrel/azimut-cases' });
     expect($('.good').textContent).toContain('Azimut reaches kestrel/azimut-cases');
     expect(document.body.innerHTML).not.toContain('secret1234'); // kept, and never shown again
   });
 
   it('is not chosen on a no, and says why', async () => {
-    checkSaveRepository.mockResolvedValueOnce({ ok: false, sentence: 'kestrel/azimut-cases is public; make it private on GitHub, in its Settings' });
+    checkPlace.mockRejectedValueOnce(new Error('kestrel/azimut-cases is public; make it private on GitHub, in its Settings'));
     const onchosen = vi.fn();
-    await show({ ...NONE, github: { repo: '', token: { set: true, hint: '…1234' } } }, { onchosen });
+    await show({ ...NONE, github: { repo: '', tokens: [{ owner: 'Kestrel', hint: '…1234' }] } }, { onchosen });
     await type($('form .input'), 'kestrel/azimut-cases');
     press('Use this place').click();
     await settle();
@@ -161,11 +169,85 @@ describe('GitHub', () => {
     expect(onchosen).not.toHaveBeenCalled();
   });
 
-  it('forgets the token on a press', async () => {
-    await show({ ...NONE, chosen: { kind: 'github', repo: 'k/c', name: 'GitHub', where: 'k/c', ready: true, error: '' }, github: { repo: 'k/c', token: { set: true, hint: '…1234' } } });
-    press('Forget the token').click();
+  const MINE = {
+    ...NONE, chosen: { ...shown({ kind: 'github', repo: 'k/c' }), ready: true, error: '' },
+    github: { repo: 'k/c', tokens: [{ owner: 'k', hint: '…1234' }, { owner: 'desk', hint: '…5678' }] },
+  };
+  const said = () => [...document.querySelectorAll('.kept span')].map((one) => one.textContent);
+
+  it('asks for no token it has, whose it is being the repository’s', async () => {
+    await show(MINE);
+    expect(said()).toEqual(['GitHub token for k kept …1234', 'GitHub token for desk kept …5678']);
+    expect($('form input[type="password"]')).toBeNull();
+    await type($('form .input'), 'press/quay-7');
+    expect($('form label[for$="-token"]').textContent).toBe('Token for press');
+    expect(press('Check').disabled).toBe(true);
+    await type($('form .input'), 'DESK/quay-7');
+    expect(said()).toEqual(['GitHub token for desk kept …5678', 'GitHub token for k kept …1234']);
+    expect(press('Check').disabled).toBe(false);
+  });
+
+  it('lets each token go or be replaced', async () => {
+    await show(MINE);
+    const [, theirs] = document.querySelectorAll('.kept');
+    [...theirs.querySelectorAll('button')].find((one) => one.textContent === 'Replace…').click();
     await settle();
-    expect(setSaveToken).toHaveBeenCalledWith('');
+    await type($('.tokens input'), 'github_pat_new9999');
+    press('Replace').click();
+    await settle();
+    expect(setSaveToken).toHaveBeenLastCalledWith('desk', 'github_pat_new9999');
+    expect(said()).toEqual(['GitHub token for k kept …1234', 'GitHub token for desk kept …9999']);
+    press('Forget').click();
+    await settle();
+    expect(setSaveToken).toHaveBeenLastCalledWith('k', '');
+    expect($('form input[type="password"]')).not.toBeNull();
+  });
+
+  it('asks for another when GitHub refuses the one kept', async () => {
+    checkPlace.mockRejectedValueOnce(new Error('GitHub refused the token for k: it may be mistyped, expired or revoked; make a new one, then paste it'));
+    await show(MINE);
+    press('Check').click();
+    await settle();
+    expect($('form label[for$="-token"]').textContent).toBe('Token for k');
+    press('Cancel').click();
+    await settle();
+    expect(said()[0]).toBe('GitHub token for k kept …1234');
+  });
+});
+
+describe('one case alone', () => {
+  const HERE = WINDOWS.places[1].path;
+
+  it('goes to a repository of its own, and the others where they went', async () => {
+    const onchosen = vi.fn();
+    const mine = { ...shown({ kind: 'github', repo: 'k/c' }), ready: true, error: '' };
+    await show({ ...WINDOWS, chosen: mine, github: { repo: 'k/c', tokens: [{ owner: 'k', hint: '…1234' }] } }, { onchosen, forCase: true });
+    expect([picked(), $('form .input').value]).toEqual(['github', '']);
+    expect(document.body.textContent).toContain('For two or three');
+    await type($('form .input'), 'desk/quay-7');
+    await type($('form input[type="password"]'), 'github_pat_desk5678');
+    press('Use this place').click();
+    await settle();
+    expect(checkPlace).toHaveBeenCalledWith({ kind: 'github', repo: 'desk/quay-7', token: 'github_pat_desk5678', reading: false });
+    expect(onchosen).toHaveBeenCalledWith(shown({ kind: 'github', repo: 'desk/quay-7' }));
+    expect(choosePlace).not.toHaveBeenCalled();
+  });
+
+  it('or to a folder the analyst picks, never the one it is in', async () => {
+    const onchosen = vi.fn();
+    await show({ ...WINDOWS, chosen: { ...shown({ kind: 'folder', path: HERE }), ready: true, error: '' } }, { onchosen, forCase: true, except: HERE });
+    expect(picked()).toBe('folder');
+    expect(document.body.textContent).not.toContain(HERE);
+    press('Choose…').click();
+    await settle();
+    expect($('[role="dialog"]').textContent).toContain('Where to save this case');
+    press('Save it here').click();
+    await settle();
+    expect(checkPlace).not.toHaveBeenCalled();
+    press('Use this place').click();
+    await settle();
+    expect(onchosen).toHaveBeenCalledWith(shown({ kind: 'folder', path: '/home/you' }));
+    expect(choosePlace).not.toHaveBeenCalled();
   });
 });
 

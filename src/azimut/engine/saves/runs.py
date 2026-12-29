@@ -35,8 +35,10 @@ class Busy(SaveError):
 
 @dataclass
 class Run:
-    kind: str  # save | bring | get | join
+    kind: str  # save | share | bring | get | join
     case_id: str = ""
+    #: Where it sends, in words: a share goes elsewhere than where the case still stands.
+    to: str = ""
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
     state: str = "running"  # running | done | failed | cancelled
     #: What it is doing: reading, sending, checking, fetching, opening, applying.
@@ -62,7 +64,7 @@ class Run:
             raise Cancelled()
 
     def said(self) -> dict[str, Any]:
-        return {"id": self.id, "kind": self.kind, "case_id": self.case_id, "state": self.state,
+        return {"id": self.id, "kind": self.kind, "case_id": self.case_id, "to": self.to, "state": self.state,
                 "stage": self.stage, "done": self.done, "total": self.total, "error": self.error,
                 "result": self.result}
 
@@ -71,9 +73,9 @@ _lock = threading.Lock()
 _runs: dict[str, Run] = {}
 
 
-def start(kind: str, work: Callable[[Run], dict[str, Any]], *, case_id: str = "") -> Run:
+def start(kind: str, work: Callable[[Run], dict[str, Any]], *, case_id: str = "", to: str = "") -> Run:
     """Run ``work`` in the background. `Busy` when one is already running on that case."""
-    run = Run(kind=kind, case_id=case_id)
+    run = Run(kind=kind, case_id=case_id, to=to)
     with _lock:
         if case_id and any(one.case_id == case_id and one.state == "running" for one in _runs.values()):
             raise Busy()

@@ -55,7 +55,7 @@ from pathlib import Path
 from typing import Any
 
 from ... import config, layout
-from .. import exportdir, publishsecrets
+from .. import exportdir
 from .format import SAVE_SUFFIX, VAULT_ID, SaveError
 from .stores import Place
 
@@ -327,15 +327,35 @@ def choose(place: Place) -> None:
     config.update_settings(write)
 
 
-def folder(raw: str, computer: Computer | None = None) -> Place:
-    """The folder the analyst chose, as a place, or why it cannot be one. `Azimut cases` is made when
-    the folder it goes in is there; any other has to exist."""
+def asked(kind: str, path: str = "", repo: str = "", *, reading: bool = False) -> Place:
+    """A place as the analyst gave it, once it can be one. GitHub is not asked. ``reading`` only
+    looks at what is saved there: a folder shared without the right to write will do."""
+    if kind == "folder" and reading:
+        target = _typed(path)
+        if not _is_folder(target):
+            raise SaveError(f"the folder {target} is not there")
+        return Place("folder", path=str(target))
+    if kind == "folder":
+        return folder(path)
+    from . import github
+
+    return Place("github", repo=github.repository_of(repo))
+
+
+def _typed(raw: str) -> Path:
     text = raw.strip()
     if not text or len(text) > MAX_PATH or any(ord(char) < 32 for char in text):
         raise SaveError("choose a folder")
     target = Path(os.path.normpath(os.path.expanduser(text)))
     if not target.is_absolute():
         raise SaveError("give the whole path of the folder, from the disk it is on")
+    return target
+
+
+def folder(raw: str, computer: Computer | None = None) -> Place:
+    """The folder the analyst chose, as a place, or why it cannot be one. `Azimut cases` is made when
+    the folder it goes in is there; any other has to exist."""
+    target = _typed(raw)
     try:
         _outside(target)
         if not target.exists() and target.name == FOLDER_NAME and target.parent.is_dir():
@@ -363,6 +383,13 @@ def _outside(target: Path) -> None:
             raise SaveError("that folder is inside a case; choose one outside it")
 
 
+def same(one: Place, other: Place) -> bool:
+    """Whether two places are one, however each was typed. GitHub tells no capitals apart."""
+    if one.kind != other.kind:
+        return False
+    return one.repo.lower() == other.repo.lower() if one.kind == "github" else _same(Path(one.path), Path(other.path))
+
+
 def _same(one: Path, other: Path) -> bool:
     try:
         return os.path.samefile(one, other)
@@ -373,9 +400,9 @@ def _same(one: Path, other: Path) -> bool:
 def ready(place: Place) -> str:
     """Why this place cannot be used now, "" when nothing here says so. A repository is not asked."""
     if place.kind == "github":
-        from .github import SECRET
+        from . import github
 
-        return "" if publishsecrets.read(SECRET) else "paste a GitHub token"
+        return "" if github.token_for(place.repo) else f"Azimut holds no GitHub token for {github.owner_of(place.repo)}; paste one"
     return "" if _is_folder(Path(place.path)) else (
         f"the folder {place.path} is not there; plug its disk in, or choose where to save again")
 
@@ -417,8 +444,10 @@ def _parts(path: str) -> list[str]:
 
 
 def label(place: Place) -> str:
-    """"Google Drive", "GitHub", or the folder's own name. Read from the path alone: this is asked at
-    every look at a case, and a drive's folder may be slow to answer."""
+    """"Google Drive", a repository, or the folder's own name. Read from the path alone: this is asked
+    at every look at a case, and a drive's folder may be slow to answer."""
+    if place.kind == "github":
+        return place.repo
     return service(place) or next(reversed(_parts(place.path)), place.path)
 
 
@@ -454,16 +483,19 @@ def where(place: Place) -> str:
     return place.repo if place.kind == "github" else place.path
 
 
+def shown(place: Place) -> dict[str, Any]:
+    return {**place.said(), "name": label(place), "where": where(place)}
+
+
 def said() -> dict[str, Any]:
     """Everything the choice of a place shows, read on this computer alone."""
-    from .github import SECRET
+    from . import github
 
     place = chosen()
     refusal = ready(place) if place is not None else ""
     return {
         "places": offered(),
-        "chosen": None if place is None else {**place.said(), "name": label(place), "where": where(place),
-                                              "ready": not refusal, "error": refusal},
+        "chosen": None if place is None else {**shown(place), "ready": not refusal, "error": refusal},
         "me": my_name(), "remind": remind_days(), "folder_name": FOLDER_NAME,
-        "github": {"repo": place.repo if place is not None else "", "token": publishsecrets.status(SECRET)},
+        "github": {"repo": place.repo if place is not None else "", "tokens": github.tokens()},
     }

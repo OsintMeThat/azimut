@@ -36,6 +36,8 @@ if TYPE_CHECKING:
 
 #: Seconds a save waits for what filing a picture starts, so its facts go with it.
 FILING = 10.0
+#: What an interrupted save had sent, in the case's own place and on its way to another.
+SENT, SHARED = "sent.json", "share.json"
 COVER_PICTURES = 5
 COVER_SIDE = 240
 
@@ -97,10 +99,12 @@ def _filed(case: "Case", run: Run) -> None:
 
 
 def save(case: "Case", run: Run, *, place: Place | None = None, password: str | None = None,
-         by: str = "") -> dict[str, Any]:
+         by: str = "", anew: bool = False) -> dict[str, Any]:
     """Save a case. The first time names the ``place`` and the ``password``; later ones follow the
-    case's own link."""
-    held = link.read(case)
+    case's own link. ``anew`` shares a case that has one: it goes whole to ``place`` under a key of
+    its own, so its password opens none of the saves made so far, and the case follows it from there.
+    Until that save is whole the case stands where it stood."""
+    held = None if anew else link.read(case)
     work = link.work(case)
     if held is not None:
         vault, where, lock = held.vault, held.place, held.lock
@@ -111,10 +115,10 @@ def save(case: "Case", run: Run, *, place: Place | None = None, password: str | 
     else:
         if place is None:
             raise SaveError("choose where to save first")
-        vault, key, lock = _start(case, password or "")
+        vault, key, lock = _start(case, password or "", place, SHARED if anew else SENT)
         where = place
     store = open_store(where, writing=True)
-    sent = packing.Sent(link.folder(case) / "sent.json", vault)
+    sent = packing.Sent(link.folder(case) / (SHARED if anew else SENT), vault, where)
     packer: packing.Packer | None = None
     try:
         run.step("reading")
@@ -127,7 +131,9 @@ def save(case: "Case", run: Run, *, place: Place | None = None, password: str | 
         files = scan.snapshot(case, work, run.add)
         before = base_state(case, held) if held is not None else None
         changed = change_engine.between(before, state_of(files)) if before is not None else None
-        if held is not None and changed is not None and not changed and len(held.parents) == 1:
+        # one that arrived unheard is locked with the password typed then: another one now needs its record
+        relock = late is not None and password is not None and not _opens(late.lock, password, vault)
+        if held is not None and changed is not None and not changed and len(held.parents) == 1 and not relock:
             if late is None:
                 raise SaveError("everything is saved already")
             sent.path.unlink(missing_ok=True)
@@ -215,17 +221,25 @@ def landed_late(case: "Case", place: Place, key: bytes, store: Store, listing: M
     return late
 
 
-def _start(case: "Case", password: str) -> tuple[str, bytes, dict[str, Any]]:
-    """The vault and the key of a case saved for the first time: those of a first save that was cut,
-    so what it sent serves, under the password typed now."""
-    sent = link.folder(case) / "sent.json"
-    vault = packing.sent_vault(sent)
+def _start(case: "Case", password: str, place: Place, cut: str) -> tuple[str, bytes, dict[str, Any]]:
+    """The vault and the key of a case saved for the first time in ``place``: those of a save there
+    that was cut, kept in ``cut``, so what it sent serves, under the password typed now."""
+    sent = link.folder(case) / cut
+    vault = packing.sent_vault(sent, place)
     key = keys.read(vault) if vault else None
     if not vault or key is None:
         vault, key = fmt.new_vault(), fmt.new_key()
     lock = fmt.lock_key(key, password, vault)
     keys.keep(vault, key)
     return vault, key, lock
+
+
+def _opens(lock: dict[str, Any], password: str, vault: str) -> bool:
+    try:
+        fmt.unlock_key(lock, password, vault)
+    except SaveError:
+        return False
+    return True
 
 
 def _known(case: "Case", held: Link | None, sent: packing.Sent, listing: Mapping[str, Stored]) -> dict[str, SavedFile]:

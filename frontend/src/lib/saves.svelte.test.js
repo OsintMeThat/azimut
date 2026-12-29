@@ -18,7 +18,7 @@ vi.mock('./savesApi.js', async () => {
   const { followRun } = await vi.importActual('./savesApi.js');
   return {
     followRun: (run, options) => followRun(run, { ...options, every }),
-    readOnline: answer('read'), lookOnline: answer('look'), startSave: answer('save'), cancelSave: answer('cancel'),
+    readOnline: answer('read'), lookOnline: answer('look'), startSave: answer('save'), shareCase: answer('share'), cancelSave: answer('cancel'),
     getTheirs: answer('get'), openOlderSave: answer('older'),
   };
 });
@@ -37,7 +37,7 @@ const { dispatch } = await import('./events.js');
 const { heldStamp, holdStamp } = await import('./caseStamp.js');
 const {
   CHANGED_MS, FRONT_MS, GATHER_MS, QUIET_MS, WROTE_MS, closeJoin, getIt, joined, openJoin, openOlder, refreshSaves, saveNow, saves, showSavesOf,
-  stopRun, watchSaves,
+  shareNow, stopRun, watchSaves,
 } = await import('./saves.svelte.js');
 
 const IDLE = { linked: true, last: { at: '2026-12-24T17:42:00Z' }, due: null, theirs: null, run: null };
@@ -211,7 +211,7 @@ describe('a save', () => {
     answers.read = IDLE;
     const saving = saveNow('a password');
     await flush(5);
-    expect(calls.find(([name]) => name === 'save')).toEqual(['save', 'c1', 'a password']);
+    expect(calls.find(([name]) => name === 'save')).toEqual(['save', 'c1', 'a password', null]);
     const ended = await saving;
     expect(ended.state).toBe('done');
     expect(saves.ended.result.files).toBe(3);
@@ -293,6 +293,20 @@ describe('a save', () => {
     await Promise.all([saveNow(), flush(5)]);
     expect(saves.run).toBe(null);
     expect(saves.state.due).toBe(null);
+  });
+
+  it('goes elsewhere for this case alone, at its first save or shared later', async () => {
+    showSavesOf('c1');
+    await flush();
+    const there = { kind: 'github', repo: 'desk/quay-7' };
+    await Promise.all([saveNow('a password', there), flush(5)]);
+    expect(calls.find(([name]) => name === 'save')).toEqual(['save', 'c1', 'a password', there]);
+    answers.share = running({ id: 'r3', kind: 'share' });
+    answers.run = done({ id: 'r3', kind: 'share', state: 'failed', error: 'the token may not do that' });
+    toast.mockClear();
+    await Promise.all([shareNow(there, 'for the desk'), flush(5)]);
+    expect(calls.find(([name]) => name === 'share')).toEqual(['share', 'c1', there, 'for the desk']);
+    expect(toast.mock.calls[0][0]).toBe('Not shared. The token may not do that.');
   });
 
   it('stops on a press, and lets a refusal reach the panel', async () => {

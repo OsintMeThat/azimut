@@ -48,6 +48,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urljoin, urlsplit
 
+from ... import config
 from .. import githubpages, publishsecrets
 from ..githubpages import Answer, Conflict, GitHubError, NotFound, RateLimited
 from .format import SAVE_SUFFIX, VAULT_ID, SaveError
@@ -55,7 +56,7 @@ from .stores import STORED, Place, PlaceGone, Progress, Stored
 
 logger = logging.getLogger(__name__)
 
-#: The name the token is kept under. The website's token is limited to a public repository.
+#: The name the tokens are kept under, one per owner. The website's token is limited to a public repository.
 SECRET = "github-saves"
 UPLOADS = "https://uploads.github.com"
 #: Where GitHub sends whoever downloads a release's file. The first is the one its documentation
@@ -123,6 +124,44 @@ def repository_of(value: str) -> str:
     return f"{owner}/{name}"
 
 
+def owner_of(repo: str) -> str:
+    """The account or the organisation a repository belongs to."""
+    return repo.split("/")[0]
+
+
+def token_for(repo: str) -> str:
+    """The token kept for a repository's owner, "" for none: GitHub limits each token to what one
+    account or one organisation owns, so whoever saves in two of them has two."""
+    _adopt()
+    return publishsecrets.read(SECRET, owner_of(repo))
+
+
+def tokens() -> list[dict[str, str]]:
+    """Whose tokens are kept, each by its last characters."""
+    _adopt()
+    return [{"owner": owner, "hint": publishsecrets.status(SECRET, owner)["hint"]} for owner in publishsecrets.owners(SECRET)]
+
+
+def keep_token(owner: str, token: str) -> None:
+    """Keep the token of an account or an organisation, or forget it when it is empty."""
+    try:
+        name = githubpages.account_name(owner)
+        if not name:
+            raise SaveError("say which account or organisation the token is for")
+        publishsecrets.write(SECRET, token, name)
+    except (GitHubError, publishsecrets.SecretError) as exc:
+        raise SaveError(str(exc).rstrip(".")) from exc
+
+
+def _adopt() -> None:
+    """The one token kept before each owner had its own goes to the owner of the chosen repository."""
+    kept = publishsecrets.read(SECRET)
+    place = Place.read(config.load_settings().get("saves_place")) if kept else None
+    if place is not None and place.kind == "github":
+        publishsecrets.write(SECRET, kept, owner_of(place.repo))
+        publishsecrets.write(SECRET, "")
+
+
 def _plain(exc: GitHubError) -> str:
     """The client's own sentence, in the register of the ones a save gives."""
     return "; ".join(part if part.startswith(("GitHub", "Azimut")) else part[:1].lower() + part[1:]
@@ -132,8 +171,8 @@ def _plain(exc: GitHubError) -> str:
 def _refused(exc: GitHubError, repo: str) -> SaveError:
     """What GitHub or the network stopped, for the analyst, with what to do."""
     if exc.status == 401:
-        return PlaceGone("GitHub refused the token: it may be mistyped, expired or revoked; make a new one, "
-                         "then paste it in Settings › Storage")
+        return PlaceGone(f"GitHub refused the token for {owner_of(repo)}: it may be mistyped, expired or revoked; "
+                         "make a new one, then paste it")
     if isinstance(exc, RateLimited) or exc.status == 0 or exc.status >= 500:
         return PlaceGone(_plain(exc))
     if exc.status == 403:
@@ -252,10 +291,10 @@ class GitHubStore:
 
     def __init__(self, place: Place, *, writing: bool = False) -> None:
         self.place = place
-        token = publishsecrets.read(SECRET)
-        if not token:
-            raise PlaceGone("Azimut needs a GitHub token for this repository; paste one in Settings › Storage")
         self.repo = repository_of(place.repo)
+        token = token_for(self.repo)
+        if not token:
+            raise PlaceGone(f"Azimut holds no GitHub token for {owner_of(self.repo)}; paste one")
         self._http = githubpages.client()
         self._gh = Releases(token, self._http, sleep=self._rest)
         self._held: list[_Release] | None = None
@@ -551,14 +590,14 @@ def _check(vault: str, name: str | None = None) -> None:
         raise SaveError("that is not a file of a save")
 
 
-def check(repo: str) -> tuple[bool, str]:
-    """Whether cases can be saved in ``repo`` with the token kept, in one sentence. Reads only: that
-    the token may write is known at the first save."""
-    token = publishsecrets.read(SECRET)
-    if not token:
-        return False, "paste a token first"
+def check(repo: str, token: str = "", *, reading: bool = False) -> tuple[bool, str]:
+    """Whether cases can be saved in ``repo``, or only read there, in one sentence, with ``token`` or
+    the one kept for its owner. Reads only: that the token may write is known at the first save."""
     try:
         repo = repository_of(repo)
+        token = token.strip() or token_for(repo)
+        if not token:
+            return False, f"paste a token for {owner_of(repo)} first"
         owner, name = repo.split("/")
         with githubpages.client() as http:
             gh = Releases(token, http)
@@ -566,9 +605,9 @@ def check(repo: str) -> tuple[bool, str]:
             found = githubpages.repository(gh, owner, name)
             if found is None:
                 return False, _unknown(repo, login)
-            if not found.private:
+            if not found.private and not reading:
                 return False, f"{repo} is public; make it private on GitHub, in its Settings"
-            if found.push is False:
+            if found.push is False and not reading:
                 return False, f"{login or 'this account'} may only read {repo}: its owner gives the Write role there"
             gh.call("GET", githubpages._repo_path(owner, name, "/releases"), query={"per_page": "1"},
                     doing="read the saves")
@@ -576,4 +615,5 @@ def check(repo: str) -> tuple[bool, str]:
         return False, str(_refused(exc, repo))
     except SaveError as exc:
         return False, str(exc)
-    return True, f"Azimut reaches {found.full_name}, a private repository{f', as {login}' if login else ''}"
+    kind = "private" if found.private else "public"
+    return True, f"Azimut reaches {found.full_name}, a {kind} repository{f', as {login}' if login else ''}"

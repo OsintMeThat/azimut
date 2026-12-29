@@ -21,9 +21,10 @@ vi.mock('../../lib/savesApi.js', () => ({
   getTheirs: route('get', started('get')), openOlderSave: route('open', () => ({ ...running, kind: 'bring' })),
   readSaves: route('history', () => ({ saves: history })), changeSavePassword: route('password', () => ({})),
   watchSaves: route('watch', () => ({})), moveSavePlace: route('move', () => ({})), stopSaving: route('stop', () => ({})),
-  readPlaces: route('places', () => ({ places: [], chosen: null, me: '', remind: 3, github: { repo: '', token: { set: false, hint: '' } } })),
+  readPlaces: route('places', () => ({ places: [], chosen: null, me: '', remind: 3, github: { repo: '', tokens: [{ owner: 'desk', hint: '…5678' }] } })),
   choosePlace: route('choose', () => ({})), setSavePreferences: route('prefs', () => ({})), setSaveToken: route('token', () => ({})),
-  checkSaveRepository: route('check', () => ({})),
+  checkPlace: route('check', ({ repo }) => ({ place: { kind: 'github', repo, name: repo, where: repo }, sentence: '', tokens: [] })),
+  shareCase: route('share', started('share')), readContents: route('contents', () => ({ entries: { media: 22 }, bytes: 432e6, videos: 400e6 })),
   // a run is followed for as long as the test holds it
   followRun: async (run, { step }) => {
     step(run);
@@ -45,10 +46,10 @@ const { default: SaveButton } = await import('./SaveButton.svelte');
 
 const ago = (hours) => new Date(Date.now() - hours * 3600e3).toISOString();
 const PLACE = { kind: 'folder', path: '/home/you/OneDrive/Azimut cases', name: 'OneDrive', where: '/home/you/OneDrive/Azimut cases' };
-const GITHUB = { kind: 'github', repo: 'kestrel/azimut-cases', name: 'GitHub', where: 'kestrel/azimut-cases' };
+const GITHUB = { kind: 'github', repo: 'kestrel/azimut-cases', name: 'kestrel/azimut-cases', where: 'kestrel/azimut-cases' };
 const row = (type, added = 0, changed = 0) => ({ type, added, changed, removed: 0 });
 const DUE = { count: 4, entries: [row('media', 2), row('proof', 0, 1), row('note', 0, 1)], links: 0, other: false, bytes: 9.4e6, pictures: ['media/.thumbs/1.jpg', 'media/.thumbs/2.jpg'] };
-const NEW = { linked: false, place: PLACE, me: 'Kestrel', run: null, last: null, due: null, theirs: null, error: '', watch: false, remind: false, together: false, contents: { entries: { media: 22, proof: 3, note: 4 }, bytes: 432e6 } };
+const NEW = { linked: false, place: PLACE, me: 'Kestrel', run: null, last: null, due: null, theirs: null, error: '', watch: false, remind: false, together: false, contents: { entries: { media: 22, proof: 3, note: 4 }, bytes: 432e6, videos: 400e6 } };
 const SAVED = { ...NEW, linked: true, last: { id: 'a', at: ago(0.01), by: 'Kestrel', mine: true }, contents: null };
 const HERON = { id: 't', at: ago(0.01), by: 'Heron', mine: false, azimut: '0.4.0', readable: true, arrived: true, parents: ['a'], changes: { ...DUE, entries: [row('media', 3)], pictures: ['data:image/jpeg;base64,AAAA'] }, saves: 1, apart: false };
 
@@ -76,6 +77,16 @@ const press = (label) => [...(panel()?.querySelectorAll('button') ?? [])].find((
 async function type(input, value) {
   input.value = value;
   input.dispatchEvent(new Event('input', { bubbles: true }));
+  await settle();
+}
+const submit = async () => {
+  panel().querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await settle();
+};
+/** A place for this case alone, picked in the panel. */
+async function place(repo) {
+  await type(panel().querySelector('form .input'), repo);
+  press('Use this place').click();
   await settle();
 }
 const asked = (name) => calls.filter(([one]) => one === name);
@@ -143,6 +154,7 @@ describe('the first save', () => {
     await show(NEW);
     expect(words(panel())).toContain('22 pictures, 3 proofs and 4 notes, with every link.');
     expect(words(panel())).toContain('Exports, the Trash and Scout’s files stay on this computer.');
+    expect(words(panel())).toContain('The whole case goes once, 381 MB of it videos. After that, a save only sends what changed.');
     expect(words(panel())).toContain('Without it nobody can open the save, not even you.');
     expect(panel().querySelectorAll('img')).toHaveLength(5);
     const send = press('Save 412 MB');
@@ -157,8 +169,21 @@ describe('the first save', () => {
     expect(send.disabled).toBe(false);
     panel().querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await settle();
-    expect(asked('save')).toEqual([['save', 'c1', 'long enough']]);
+    expect(asked('save')).toEqual([['save', 'c1', 'long enough', null]]);
     expect(words(panel())).toContain('Sending 95 MB of 381 MB to OneDrive');
+  });
+
+  it('can go elsewhere for this case alone', async () => {
+    await show({ ...NEW, place: GITHUB });
+    press('kestrel/azimut-cases').click();
+    await settle();
+    expect(words(panel())).toContain('This one alone: the others still go to kestrel/azimut-cases.');
+    await place('desk/quay-7');
+    expect(asked('choose')).toEqual([]);
+    expect(words(panel().querySelector('.to'))).toBe('To desk/quay-7');
+    for (const field of panel().querySelectorAll('input[type="password"]')) await type(field, 'long enough');
+    await submit();
+    expect(asked('save')).toEqual([['save', 'c1', 'long enough', { kind: 'github', repo: 'desk/quay-7', name: 'desk/quay-7', where: 'desk/quay-7' }]]);
   });
 
   it('takes a password typed once when it is shown, and never a short one', async () => {
@@ -196,7 +221,7 @@ describe('the next saves', () => {
     expect(panel().querySelectorAll('img')).toHaveLength(2);
     press('Save 9 MB').click();
     await settle();
-    expect(asked('save')).toEqual([['save', 'c1', null]]);
+    expect(asked('save')).toEqual([['save', 'c1', null, null]]);
     press('Stop').click();
     await settle();
     expect(asked('cancel')).toHaveLength(1);
@@ -289,11 +314,25 @@ describe('a trouble with the place', () => {
     expect(press('Choose it again')).toBeTruthy();
   });
 
-  it('opens Settings for a token, and asks for a password this computer lost', async () => {
-    await show({ ...SAVED, place: GITHUB, due: DUE, error: 'GitHub refused the token: it may be mistyped' });
-    press('Open Settings').click();
+  it('takes a token where it is missing, and asks for a password this computer lost', async () => {
+    await show({ ...SAVED, place: GITHUB, due: DUE, error: 'GitHub refused the token for kestrel: it may be mistyped' });
+    expect(press('Save 9 MB')).toBeUndefined();
+    press('Paste a token').click();
     await settle();
-    expect([uiState.tool, uiState.settingsTab]).toEqual(['settings', 'storage']);
+    expect(words(panel())).toContain('Token for kestrel');
+    await type(panel().querySelector('input'), ' github_pat_new ');
+    state = { ...SAVED, place: GITHUB, due: DUE };
+    await submit();
+    expect(asked('check')).toEqual([['check', { kind: 'github', repo: 'kestrel/azimut-cases', token: 'github_pat_new' }]]);
+    expect(asked('look')).toHaveLength(1);
+    expect(press('Save 9 MB')).toBeTruthy();
+    // and for one that a save itself found out about
+    saveAnswer = () => new Error('Azimut holds no GitHub token for kestrel; paste one');
+    press('Save 9 MB').click();
+    await settle();
+    expect(press('Paste a token')).toBeTruthy();
+    saveAnswer = started('save');
+    calls.length = 0;
     unmount(live);
     showSavesOf(null);
     document.body.innerHTML = '';
@@ -302,7 +341,7 @@ describe('a trouble with the place', () => {
     await type(panel().querySelector('input'), 'long enough');
     panel().querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await settle();
-    expect(asked('save')).toEqual([['save', 'c1', 'long enough']]);
+    expect(asked('save')).toEqual([['save', 'c1', 'long enough', null]]);
   });
 });
 
@@ -375,6 +414,45 @@ describe('the options', () => {
     expect(asked('watch')).toEqual([['watch', 'c1', true]]);
   });
 
+  it('share this case alone, whole and under a new password, which it is followed under from then on', async () => {
+    await options({ ...SAVED, place: GITHUB });
+    press('Share this case…').click();
+    await settle();
+    expect(words(panel())).toContain('Your other cases stay where they are.');
+    await place('desk/quay-7');
+    expect(asked('choose')).toEqual([]);
+    expect(words(panel())).toContain('22 pictures, with every link.');
+    expect(words(panel())).toContain('It opens none of the saves made so far.');
+    expect(words(panel())).toContain('The saves made so far stay in kestrel/azimut-cases');
+    expect(press('Share 412 MB').disabled).toBe(true);
+    for (const field of panel().querySelectorAll('input[type="password"]')) await type(field, 'for the desk');
+    await submit();
+    expect(asked('share')).toEqual([['share', 'c1', { kind: 'github', repo: 'desk/quay-7', name: 'desk/quay-7', where: 'desk/quay-7' }, 'for the desk']]);
+    expect(words(panel().querySelector('h3'))).toBe('Sharing');
+
+    // one that failed is prepared again where it was, the place still chosen
+    state = { ...SAVED, place: GITHUB };
+    finish({ state: 'failed', error: 'the token may not do that in desk/quay-7' });
+    await settle();
+    expect($('[role="alert"]').textContent).toBe('It was not shared. The token may not do that in desk/quay-7.');
+    expect(words(panel().querySelector('.to'))).toBe('To desk/quay-7');
+    press('Paste a token').click();
+    await settle();
+    expect(words(panel())).toContain('Token for desk');
+    await type(panel().querySelector('input'), 'github_pat_desk');
+    await submit();
+    expect(press('Share 412 MB')).toBeTruthy();
+
+    for (const field of panel().querySelectorAll('input[type="password"]')) await type(field, 'for the desk');
+    await submit();
+    state = { ...SAVED, place: { kind: 'github', repo: 'desk/quay-7', name: 'desk/quay-7', where: 'desk/quay-7' } };
+    finish({ state: 'done', result: { files: 214, expected: 214, sent: 9 } });
+    await settle();
+    expect(words(panel().querySelector('h3'))).toBe('Shared');
+    expect(words(panel())).toContain('All 214 files are in desk/quay-7, checked.');
+    expect(words(panel())).toContain('Another place, with desk/quay-7 and the password.');
+  });
+
   it('stop saving after a second press, the saves left where they are', async () => {
     await options(SAVED);
     expect(words(panel())).toContain('The saves stay in OneDrive, and the password still opens them.');
@@ -392,7 +470,7 @@ describe('the options', () => {
 
 describe('every state of the panel', () => {
   it('gives every control a title', async () => {
-    const states = [NEW, { ...NEW, place: null }, SAVED, { ...SAVED, due: DUE }, { ...SAVED, theirs: HERON }, { ...SAVED, place: GITHUB },
+    const states = [NEW, { ...NEW, place: null }, { ...SAVED, place: GITHUB, error: 'GitHub refused the token for kestrel' }, SAVED, { ...SAVED, due: DUE }, { ...SAVED, theirs: HERON }, { ...SAVED, place: GITHUB },
       { ...SAVED, due: DUE, theirs: { ...HERON, apart: true } }, { ...SAVED, error: 'the folder x is not there' }];
     for (const said of states) {
       await show(said);

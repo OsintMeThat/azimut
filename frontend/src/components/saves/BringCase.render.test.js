@@ -25,10 +25,11 @@ let app;
 
 beforeEach(() => {
   server = {
-    places: () => ({ places: [], chosen: { kind: 'folder', path: '/drive', name: 'Drive', ready: true }, me: '', remind: 7, github: { repo: '', token: { set: false } } }),
+    places: () => ({ places: [], chosen: { kind: 'folder', path: '/drive', name: 'Drive', ready: true }, me: '', remind: 7, github: { repo: '', tokens: [] } }),
     look: () => ({ place: { kind: 'folder', name: 'Drive', path: '/drive' }, cases: [row(), row({ vault: 'v2', known: true, name: 'Harbour', by: 'Kestrel' })] }),
     unlock: () => CASE,
     bring: () => done,
+    check: ({ kind, path, repo }) => ({ place: { kind, path, repo, name: repo, where: repo ?? path }, sentence: '', tokens: [{ owner: 'desk', hint: '…1234' }] }),
     run: () => done,
   };
   calls.get.mockImplementation(async (path) => {
@@ -41,9 +42,10 @@ beforeEach(() => {
     if (path === '/api/saves/look') return server.look(body);
     if (path === '/api/saves/unlock') return server.unlock(body);
     if (path === '/api/saves/bring') return server.bring(body);
+    if (path === '/api/saves/place/check') return server.check(body);
     return {};
   });
-  Object.assign(bring, { open: true, run: null, name: '', cover: [] });
+  Object.assign(bring, { open: true, run: null, name: '', cover: [], elsewhere: null });
 });
 afterEach(() => {
   unmount(app);
@@ -68,6 +70,11 @@ async function show(words) {
   app = mount(BringCase, { target: document.body });
   await says(words);
 }
+async function write(field, value) {
+  field.value = value;
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+}
 async function type(password) {
   const field = document.querySelector('input[type="password"]');
   field.value = password;
@@ -88,8 +95,8 @@ describe('the cases in the place', () => {
   });
 
   it('on GitHub are not each asked for their pictures', async () => {
-    server.look = () => ({ place: { kind: 'github', name: 'GitHub' }, cases: [row({ known: true, name: 'A' }), row({ vault: 'v2', known: true, name: 'B' })] });
-    await show('Saved in GitHub.');
+    server.look = () => ({ place: { kind: 'github', name: 'k/c' }, cases: [row({ known: true, name: 'A' }), row({ vault: 'v2', known: true, name: 'B' })] });
+    await show('Saved in k/c.');
     expect(posted('/api/saves/unlock')).toEqual([]);
   });
 
@@ -101,12 +108,42 @@ describe('the cases in the place', () => {
     expect(bring.open).toBe(false);
   });
 
-  it('are asked for where they are saved when no place is chosen', async () => {
-    server.places = () => ({ places: [{ id: 'gdrive', name: 'Google Drive', path: '/g', found: true }], chosen: null, me: '', remind: 7, github: { repo: '', token: { set: false } } });
-    await show('Say where your cases are saved');
+  it('are asked for where they are when no place is chosen, and looking chooses none', async () => {
+    server.places = () => ({ places: [{ id: 'gdrive', name: 'Google Drive', path: '/g', found: true }], chosen: null, me: '', remind: 7, github: { repo: '', tokens: [] } });
+    await show('Where is it saved?');
     await says('Google Drive');
     expect(posted('/api/saves/look')).toEqual([]);
-    expect(button('Look in one folder…')).toBeTruthy();
+    click(button('Look there'));
+    await says('Saved in Drive.');
+    expect(posted('/api/saves/place/check')).toEqual([{ kind: 'folder', path: '/g', reading: true }]);
+    expect(posted('/api/saves/look')).toEqual([{ place: { kind: 'folder', path: '/g' } }]);
+    expect(calls.put).not.toHaveBeenCalled();
+    expect(button('Your place')).toBeUndefined();
+  });
+
+  it('are looked for in a repository somebody shared, which is not typed again the next time', async () => {
+    server.places = () => ({ places: [], chosen: { kind: 'github', repo: 'k/c', name: 'k/c', where: 'k/c', ready: true }, me: '', remind: 7, github: { repo: 'k/c', tokens: [{ owner: 'k', hint: '…9999' }] } });
+    await show('Saved in Drive.');
+    click(button('Another place…'));
+    await says('Where is it saved?');
+    await says('Repository');
+    const [repo] = document.querySelectorAll('form .input');
+    expect(repo.value).toBe('');
+    await write(repo, 'desk/quay-7');
+    expect(text()).toContain('Token for desk');
+    await write(document.querySelectorAll('form .input')[1], 'github_pat_theirs');
+    click(button('Look there'));
+    await says('Saved in Drive.');
+    expect(posted('/api/saves/place/check')).toEqual([{ kind: 'github', repo: 'desk/quay-7', token: 'github_pat_theirs', reading: true }]);
+    const there = { place: { kind: 'github', repo: 'desk/quay-7' } };
+    expect(posted('/api/saves/look')).toEqual([{ place: null }, there]);
+
+    unmount(app);
+    await show('Saved in Drive.');
+    expect(posted('/api/saves/look').at(-1)).toEqual(there);
+    click(button('Your place'));
+    await settle(() => expect(posted('/api/saves/look').at(-1)).toEqual({ place: null }));
+    expect(calls.put).not.toHaveBeenCalled();
   });
 
   it('can be none, which says what to do, and a place gone can be looked at again', async () => {
@@ -156,7 +193,7 @@ describe('a locked case', () => {
   });
 
   it('is asked for its password again when this computer lost its key', async () => {
-    server.look = () => ({ place: { kind: 'github', name: 'GitHub' }, cases: [row({ known: true, name: 'Harbour' })] });
+    server.look = () => ({ place: { kind: 'github', name: 'k/c' }, cases: [row({ known: true, name: 'Harbour' })] });
     server.unlock = () => { throw refuse('that password does not open this case', 403); };
     await show('Harbour');
     click(document.querySelector('.case'));

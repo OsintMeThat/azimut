@@ -46,10 +46,22 @@ async function save(page, label = /^Save\b/, done = 'Saved') {
   await expect(panel(page)).toBeHidden();
 }
 
+/** *Bring a case back* looks in a folder, which chooses it for none of one's own cases. */
+async function lookIn(page, folder) {
+  await bring(page).getByText('Another folder', { exact: true }).click();
+  const walk = page.getByRole('dialog', { name: 'Look in a folder' });
+  await walk.getByRole('button', { name: folder }).click();
+  await walk.getByRole('button', { name: 'Look here' }).click();
+  await bring(page).getByRole('button', { name: 'Look there' }).click();
+}
+
+/** Where the analyst's own cases go, which only the app itself may read. */
+const ownPlace = (page) => page.evaluate(async () => (await (await fetch('/api/saves/places')).json()).chosen);
+
 test.beforeAll(async ({}, info) => {
   const pages = info.project.use.baseURL;
   shared = disk();
-  mkdirSync(join(shared.home, 'Shared drive'));
+  for (const name of ['Shared drive', 'For the desk']) mkdirSync(join(shared.home, name));
   [kestrel, heron] = await Promise.all([startAzimut(shared, 'kestrel', { pages, me: 'Kestrel' }), startAzimut(shared, 'heron', { pages, me: 'Heron' })]);
   const made = await kestrel.ask('POST', '/api/cases/example');
   cases.kestrel = made.case_id;
@@ -98,11 +110,7 @@ test('a case is saved, what changed is saved after it, and another computer brin
   const other = await context.newPage();
   await sit(other, heron);
   await other.getByRole('button', { name: 'Bring a case back' }).first().click();
-  await bring(other).getByText('Another folder', { exact: true }).click();
-  const look = other.getByRole('dialog', { name: 'Where to save your cases' });
-  await look.getByRole('button', { name: 'Shared drive' }).click();
-  await look.getByRole('button', { name: 'Save them here' }).click();
-  await bring(other).getByRole('button', { name: 'Use this place' }).click();
+  await lookIn(other, 'Shared drive');
   await expect(bring(other).getByRole('heading', { name: 'A locked case' })).toBeVisible();
   await bring(other).getByLabel('Its password').fill('a harbour at noon');
   await other.keyboard.press('Enter');
@@ -205,4 +213,41 @@ test('two people change it at once, put it together, and hold the same case', as
   await expect(panel(other).getByRole('heading', { name: 'You have it all' })).toBeVisible({ timeout: 60_000 });
   expect(await held(heron)).toEqual(await held(kestrel));
   for (const one of [kestrel, heron]) expect(await state(one)).toMatchObject({ due: null, theirs: null, error: '' });
+});
+
+test('one case is shared alone, under its own password, and its earlier saves stay', async ({ page, context }) => {
+  const listed = (name) => readdirSync(join(shared.home, name), { recursive: true }).sort();
+  const before = listed('Shared drive');
+  const secret = 'only for the desk';
+  await sit(page, kestrel);
+  await button(page).click();
+  await panel(page).getByRole('button', { name: 'Options' }).click();
+  await panel(page).getByRole('button', { name: 'Share this case…' }).click();
+  await panel(page).getByRole('button', { name: 'Choose…' }).click();
+  const walk = page.getByRole('dialog', { name: 'Where to save this case' });
+  await walk.getByRole('button', { name: 'For the desk' }).click();
+  await walk.getByRole('button', { name: 'Save it here' }).click();
+  await panel(page).getByRole('button', { name: 'Use this place' }).click();
+  await panel(page).getByLabel('A new password, for this share').fill(secret);
+  await panel(page).getByLabel('The same again').fill(secret);
+  await panel(page).getByRole('button', { name: /^Share\b/ }).last().click();
+  await expect(panel(page).getByRole('heading', { name: 'Shared', exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(panel(page)).toContainText(join(shared.home, 'For the desk'));
+  expect((await state(kestrel)).due).toBeNull();
+  expect(listed('Shared drive')).toEqual(before);
+  expect((await ownPlace(page)).path).toBe(join(shared.home, 'Shared drive'));
+
+  const other = await context.newPage();
+  await sit(other, heron);
+  await other.locator('[data-guide="start.case"]').click();
+  await other.getByRole('button', { name: 'Bring a case back' }).first().click();
+  await lookIn(other, 'For the desk');
+  await expect(bring(other).getByRole('heading', { name: 'A locked case' })).toBeVisible();
+  for (const [typed, opens] of [[PASSWORD, false], [secret, true]]) {
+    await bring(other).getByLabel('Its password').fill(typed);
+    await other.keyboard.press('Enter');
+    if (opens) await expect(bring(other).getByRole('heading', { name: EXAMPLE })).toBeVisible();
+    else await expect(bring(other).getByRole('alert')).toContainText('That password does not open this case.');
+  }
+  expect(await ownPlace(other)).toBeNull();
 });

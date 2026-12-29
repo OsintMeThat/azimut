@@ -20,7 +20,7 @@ from .. import bundles
 from . import format as fmt
 from .format import SavedFile, SaveError, Stretch, Tree
 from .runs import Run
-from .stores import Store
+from .stores import Place, Store
 
 #: Files that deflating makes no smaller.
 _PRECOMPRESSED = bundles._PRECOMPRESSED
@@ -30,21 +30,23 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def sent_vault(path: Path) -> str:
-    """The vault an interrupted save was filling, "" when there is none."""
+def sent_vault(path: Path, place: Place) -> str:
+    """The vault an interrupted save was filling in ``place``, "" when there is none. One on its way
+    to another place is left alone: its password may be known there, and it would open this one."""
     try:
-        vault = json.loads(path.read_text(encoding="utf-8")).get("vault")
+        said = json.loads(path.read_text(encoding="utf-8"))
+        vault, where = said.get("vault"), said.get("place")
     except (OSError, ValueError, AttributeError):
         return ""
-    return vault if isinstance(vault, str) and fmt.VAULT_ID.match(vault) else ""
+    return vault if isinstance(vault, str) and fmt.VAULT_ID.match(vault) and where == place.said() else ""
 
 
 class Sent:
     """What an interrupted save had already sent, kept until one goes through: the next press
     sends the rest."""
 
-    def __init__(self, path: Path, vault: str) -> None:
-        self.path, self.vault = path, vault
+    def __init__(self, path: Path, vault: str, place: Place) -> None:
+        self.path, self.vault, self.place = path, vault, place
         self.files: dict[str, SavedFile] = {}
         self.packs: dict[str, int] = {}
         try:
@@ -60,7 +62,7 @@ class Sent:
         # only what stands whole in packs already sent
         whole = {name: one for name, one in self.files.items() if all(s.pack in self.packs for s in one.at)}
         tree = json.loads(Tree(files=whole, packs=self.packs).dump())
-        write_text_atomic(self.path, json.dumps({"vault": self.vault, "tree": tree}))
+        write_text_atomic(self.path, json.dumps({"vault": self.vault, "place": self.place.said(), "tree": tree}))
 
 
 class Packer:

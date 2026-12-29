@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import threading
 from datetime import datetime, timezone
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
+from ..filescreen import VIDEO_SUFFIXES
 from . import bringing, changes, history, keys, link, places, runs, saving, scan
 from .format import SaveError
 from .link import Link
@@ -25,7 +27,7 @@ _looked: dict[str, dict[str, Any]] = {}
 
 
 def place_said(place: Place | None) -> dict[str, Any] | None:
-    return None if place is None else {**place.said(), "name": places.label(place), "where": places.where(place)}
+    return None if place is None else places.shown(place)
 
 
 def look(case: "Case") -> dict[str, Any]:
@@ -105,7 +107,7 @@ def state(case: "Case", *, ask: bool = False, opened: bool = False) -> dict[str,
     if run is not None and run.state == "running":
         return said  # the case is being read or written already; the rest is asked again once it ends
     if held is None:
-        said["contents"] = {"entries": changes.contents(case.db_path), "bytes": size(case)}
+        said["contents"] = contents(case)
         return said
     around = look(case) if ask or (opened and held.watch) or held.place.kind == "folder" else looked(case.id)
     held = link.read(case) or held  # a save it did not hear of may have been found there
@@ -126,11 +128,18 @@ def state(case: "Case", *, ask: bool = False, opened: bool = False) -> dict[str,
     return said
 
 
-def size(case: "Case") -> int:
+def contents(case: "Case") -> dict[str, Any]:
+    """What a whole save of the case holds, how much it weighs, and how much of that is videos,
+    which are most of a large one and shrink no more."""
+    size = videos = 0
     try:
-        return sum(status.st_size for _, _, status in scan.travelling(case)) + case.db_path.stat().st_size
+        size = case.db_path.stat().st_size
+        for name, _, status in scan.travelling(case):
+            size += status.st_size
+            videos += status.st_size if PurePosixPath(name).suffix.lower() in VIDEO_SUFFIXES else 0
     except (SaveError, OSError):
-        return 0
+        size = videos = 0
+    return {"entries": changes.contents(case.db_path), "bytes": size, "videos": videos}
 
 
 def overdue(at: str) -> bool:

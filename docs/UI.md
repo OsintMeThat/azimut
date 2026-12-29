@@ -1647,13 +1647,13 @@ so closing the panel or reloading the page stops nothing, and it is followed aga
 
 | Then | What it shows |
 |---|---|
-| First save | What the case holds, its password typed twice or shown, where it goes and its size. Exports, the Trash and Scout's files stay on this computer |
+| First save | What the case holds, its password typed twice or shown, where it goes and its size, how much of it is videos, and that the next saves only send what changed. Exports, the Trash and Scout's files stay on this computer. The place is a press: another one is for this case alone |
 | Something to save | Since when, what changed in words and pictures, and what goes |
 | Saving | The step, how much has gone, **Stop**. What went already serves the next save |
 | Saved | Every file counted against what the case held, then the saves there are |
 | Somebody else saved | From whom, when, what is in it: **Get it**, or **Save mine too** first when something here waits, or **Put together** |
 | It cannot be got yet | A save still arriving, or one made with a newer Azimut, named with the way to update |
-| A trouble | One sentence, and its press: the place chosen again, Settings for the token, the password once more, or a new look |
+| A trouble | One sentence, and its press: the place chosen again, a token GitHub takes, the password once more, or a new look |
 
 *Get it* and *Put together* write in the case, so unsaved work in an open tool is asked about first, as
 when changing case (`CaseChangeGuard`, `askBeforeReplacing`), and the case is then read again as opening
@@ -1663,7 +1663,13 @@ An older save has **Open beside**, a case of its own that follows nothing.
 
 **Options**, at the foot, holds what is seldom touched (`SaveOptions.svelte`): another password for the
 next saves, which shuts nobody out since the case's key stays the same; where its saves are, and saying
-they moved; *Look when this case opens*, for GitHub alone; and stopping, which leaves the saves there.
+they moved; *Look when this case opens*, for GitHub alone; **Share this case…**; and stopping, which
+leaves the saves there.
+
+**Sharing one case** takes a place of its own, then a new password, and sends the whole case there. From
+then on the case is followed in that place. Its key is a new one, so what was saved before opens with the
+old password alone and stays where it was, and so does where the other cases go. Until that save is whole
+the case stands where it stood. Once done, the panel says what the others press and give.
 
 ### Where cases go
 
@@ -1677,6 +1683,12 @@ the first drive found is offered, GitHub where there is none, and **Use this pla
 asked at that press or at **Check**, and chosen only once it answers. A case already saved stays where
 it is.
 
+A GitHub token reaches one account or one organisation, so each has its own and the repository's owner
+says which serves (`SaveToken.svelte`): one that is kept shows its last characters and **Replace…**
+instead of a field, and Settings lists the others, each with **Forget**. For one case alone (`forCase`:
+a first save elsewhere, a share, *Bring a case back*) the same component hands over the place and
+chooses nothing.
+
 ### Bringing a case back
 
 **Bring a case back** stands beside Import case in the switcher's footer, on the front door
@@ -1685,8 +1697,9 @@ case is open. The dialog (`components/saves/BringCase.svelte`, `lib/bringCase.sv
 reads the chosen place and lists the cases there: by name and with a picture when this
 computer holds their key, *A locked case* otherwise, each with its number of saves and when
 the last one landed. A case already on this computer says so and has its own **Open**. With no
-place chosen it asks for one first, and **Another folder…** looks in a folder somebody shared
-without choosing it. On GitHub no list row asks for its pictures: that would be a request
+place chosen it asks where the case is first, and **Another place…** looks in a repository or a folder
+somebody shared: neither chooses it for the analyst's own cases, and it is remembered until the page is
+reloaded. On GitHub no list row asks for its pictures: that would be a request
 nobody pressed for.
 
 A locked case shows a mosaic of shuffled tiles, never its own pictures, since those are sealed

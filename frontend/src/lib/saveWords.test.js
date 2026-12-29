@@ -14,7 +14,7 @@ vi.mock('./api.js', () => ({
 const { loadEntityTypes } = await import('./entityTypes.svelte.js');
 const {
   buttonWords, changeWords, contentWords, numberWord, runShare, runWords, savedWords, saveLabel, saveLine, sentence,
-  placeSaid, stageWords, thingWords, troubleAsks, whenSaid, whoSaid,
+  placeSaid, stageWords, thingWords, troubleAsks, whenSaid, whoSaid, wholeWords,
 } = await import('./saveWords.js');
 
 beforeAll(() => loadEntityTypes());
@@ -116,13 +116,23 @@ describe('a run', () => {
 
   it('counts the files saved against those expected', () => {
     expect(savedWords({ files: 214, expected: 214 }, 'Google Drive')).toBe('All 214 files are in Google Drive, checked.');
-    expect(savedWords({ files: 212, expected: 214 }, 'GitHub')).toMatch(/^212 of 214 files are on GitHub, checked\./);
+    expect(savedWords({ files: 212, expected: 214 }, 'k/c')).toMatch(/^212 of 214 files are in k\/c, checked\./);
   });
 
   it('puts a size on the press only when it says something', () => {
     expect(saveLabel(9 * 1024 * 1024)).toBe('Save 9 MB');
     expect(saveLabel(4000)).toBe('Save');
     expect(saveLabel(0)).toBe('Save');
+  });
+});
+
+describe('a whole case', () => {
+  it('says it goes once, and that videos weigh most when they do', () => {
+    const gb = 1024 ** 3;
+    expect(wholeWords({ bytes: 7 * gb, videos: 6 * gb })).toMatch(/^The whole case goes once, 6.* GB of it videos\. After that/);
+    for (const light of [{ bytes: 7 * gb, videos: gb }, { bytes: 900, videos: 800 }, null]) {
+      expect(wholeWords(light)).toBe('The whole case goes once. After that, a save only sends what changed.');
+    }
   });
 });
 
@@ -142,7 +152,8 @@ describe('a save of the list, and a trouble', () => {
     expect(troubleAsks('the folder /x cannot be read', folder)).toBe('again');
     expect(troubleAsks('that save is not there any more', folder)).toBe('again');
     const github = { kind: 'github' };
-    expect(troubleAsks('GitHub refused the token: it may be mistyped, expired or revoked', github)).toBe('settings');
+    expect(troubleAsks('GitHub refused the token for kestrel: it may be mistyped, expired or revoked', github)).toBe('token');
+    expect(troubleAsks('Azimut holds no GitHub token for kestrel; paste one', github)).toBe('token');
     expect(troubleAsks('GitHub did not answer in time. Try again in a moment.', github)).toBe('again');
     expect(troubleAsks("GitHub's hourly limit for this token is used up: try again at 14:00.", github)).toBe('again');
   });
@@ -151,7 +162,8 @@ describe('a save of the list, and a trouble', () => {
     const engine = (name) => readFileSync(new URL(`../../../src/azimut/engine/${name}`, import.meta.url), 'utf8');
     for (const name of ['saving', 'status', 'joining']) expect(engine(`saves/${name}.py`)).toContain('give its password again');
     expect(engine('saves/stores.py')).toContain('the folder {self.root} is not there');
-    expect(engine('saves/github.py')).toContain('GitHub refused the token');
+    expect(engine('saves/github.py')).toContain('GitHub refused the token for');
+    expect(engine('saves/github.py')).toContain('Azimut holds no GitHub token for');
     expect(engine('githubpages.py')).toContain('hourly limit for this token');
   });
 });
@@ -165,9 +177,9 @@ describe('a media', () => {
 });
 
 describe('a place', () => {
-  it('is somewhere files are in, and a site they are on', () => {
-    expect([placeSaid('Google Drive'), placeSaid('GitHub'), placeSaid('')]).toEqual(['in Google Drive', 'on GitHub', '']);
-    expect(savedWords({ files: 3, expected: 3 }, 'GitHub')).toBe('All 3 files are on GitHub, checked.');
+  it('is somewhere files are in, a repository by its name', () => {
+    expect([placeSaid('Google Drive'), placeSaid('kestrel/cases'), placeSaid('')]).toEqual(['in Google Drive', 'in kestrel/cases', '']);
+    expect(savedWords({ files: 3, expected: 3 }, 'kestrel/cases')).toBe('All 3 files are in kestrel/cases, checked.');
   });
 });
 

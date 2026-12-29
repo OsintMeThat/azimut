@@ -15,7 +15,9 @@ describe('how to keep saves on GitHub', () => {
   it('sends two people through a free organisation, never through a wider token', () => {
     expect(help.SAVES_SHARED).toMatch(/free organisation/);
     expect(help.SAVES_SHARED_STEPS.join(' '))
-      .toMatch(/New organization.*free plan.*Private.*Invite member.*Write role.*Resource owner.*Pending requests/);
+      .toMatch(/New organization.*free plan.*No permission.*private repository.*Invite member.*Write role.*Resource owner.*Pending requests.*Share this case.*Another place/);
+    expect(help.SAVES_INVITED_STEPS.join(' ')).toMatch(/invitation.*Resource owner.*Generate token/);
+    expect(help.SAVES_DRIVE_STEPS.join(' ')).toMatch(/a folder for the one case.*Share this case.*Another place/);
     expect(said.join(' ')).not.toMatch(/classic/);
   });
 
@@ -34,6 +36,11 @@ describe('how to keep saves on GitHub', () => {
     expect([...query.keys()].sort()).toEqual(['contents', 'description', 'expires_in', 'name', 'target_name']);
     expect(asked(help.savesTokenLink('')).has('target_name')).toBe(false);
     expect(asked(help.savesTokenLink('a b/c')).has('target_name')).toBe(false);
+  });
+
+  it('knows whose a repository is, however it is typed', () => {
+    expect(['kestrel/cases', 'https://github.com/kestrel/cases', '@kestrel/cases', 'a b/c', ''].map(help.ownerOf))
+      .toEqual(['kestrel', 'kestrel', 'kestrel', '', '']);
   });
 
   it('opens a new private repository, in the organisation when one is named', () => {

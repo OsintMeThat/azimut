@@ -3,18 +3,20 @@
    * What opens under the save button: one thing to do, in words, with the pictures it is about.
    * Which one follows the button (`buttonWords`): the first save and its password, what changed
    * since, a save going, what somebody else saved, or the saves there are. The rest (another
-   * password, looking on GitHub as the case opens, stopping) waits behind *Options*.
+   * password, sharing this case alone, looking on GitHub as the case opens, stopping) waits behind
+   * *Options*.
    */
   import { onMount, tick } from 'svelte';
   import { anyUnsaved } from '../../lib/backButton.js';
   import { fileUrl } from '../../lib/fileUrl.js';
   import { api } from '../../lib/api.js';
   import { openStorageSettings } from '../../lib/navigate.js';
-  import { getIt, openJoin, openOlder, refreshSaves, saveNow, saves, stopRun } from '../../lib/saves.svelte.js';
-  import { moveSavePlace, readSaves } from '../../lib/savesApi.js';
+  import { ownerOf, savesTokenLink } from '../../lib/savePlacesHelp.js';
+  import { getIt, openJoin, openOlder, refreshSaves, saveNow, saves, shareNow, stopRun } from '../../lib/saves.svelte.js';
+  import { checkPlace, moveSavePlace, readContents, readSaves } from '../../lib/savesApi.js';
   import {
     buttonWords, capital, changeWords, contentWords, placeSaid, runShare, saveLabel, saveLine, savedWords, sentence, stageWords, troubleAsks,
-    whenSaid, whoSaid,
+    whenSaid, whoSaid, wholeWords,
   } from '../../lib/saveWords.js';
   import { appInfo, uiState } from '../../lib/state.svelte.js';
   import BusyLabel from '../BusyLabel.svelte';
@@ -24,13 +26,21 @@
   import SavePassword from './SavePassword.svelte';
   import SavePictures from './SavePictures.svelte';
   import SavePlaces from './SavePlaces.svelte';
+  import SaveToken from './SaveToken.svelte';
 
   let { onclose } = $props();
 
   const caseId = saves.caseId;
   let panel = $state(null);
-  /** Gone to from the main thing: '' | 'place' (first save, elsewhere) | 'moved' | 'older' | 'options'. */
+  /** Gone to from the main thing: '' | 'place' (first save, elsewhere) | 'share' | 'token' | 'moved' | 'older' | 'options'. */
   let side = $state('');
+  /** Where this case goes by itself, once chosen: its first save, or the share being prepared. */
+  let own = $state(null);
+  /** What a share would send, once read. */
+  let whole = $state(null);
+  /** The repository a token is asked for, and where the panel goes back to. */
+  let wanted = $state(null);
+  let token = $state('');
   let password = $state('');
   let busy = $state(false);
   let refused = $state('');
@@ -51,11 +61,17 @@
   const who = $derived(theirs ? whoSaid(theirs, now?.me) : '');
   const asks = $derived(now?.error ? troubleAsks(now.error, place) : '');
   /** Nothing can go there before the analyst does something about it. */
-  const blocked = $derived(['place', 'settings'].includes(asks));
+  const blocked = $derived(['place', 'token'].includes(asks));
+  /** Where the next press sends. */
+  const target = $derived((now?.linked && side !== 'share') || !own ? place : own);
   const ended = $derived.by(() => {
     const last = saves.ended ?? (now?.run?.state === 'failed' ? now.run : null);
-    return last && ['save', 'get'].includes(last.kind) ? last : null;
+    return last && ['save', 'share', 'get'].includes(last.kind) ? last : null;
   });
+  /** How the last run ended is said on the main thing, and where a share is prepared if it was one. */
+  const endedHere = $derived(ended && (!side || (side === 'share' && ended.kind === 'share')) ? ended : null);
+  const failure = $derived(refused || (endedHere?.state === 'failed' ? endedHere.error : ''));
+  const wantsToken = $derived(Boolean(failure) && side !== 'token' && troubleAsks(failure, target) === 'token');
   const view = $derived.by(() => {
     if (run) return 'run';
     if (!now) return 'reading';
@@ -94,6 +110,11 @@
       .catch(() => {});
   });
 
+  $effect(() => {
+    if (side !== 'share' || whole) return;
+    readContents(caseId).then((said) => (whole = said)).catch(() => {}); // the press says no size, and sends all the same
+  });
+
   // the saves there are, read once per save made: a folder's by itself, GitHub's on its press
   const last = $derived(now?.last?.id ?? '');
   $effect(() => {
@@ -130,9 +151,27 @@
 
   async function save() {
     const given = password || null;
-    const done = await act(() => saveNow(given));
+    const done = await act(() => saveNow(given, now?.linked ? null : $state.snapshot(own)));
     if (done) password = '';
+    if (done?.state === 'done') own = null;
   }
+  async function share() {
+    const done = await act(() => shareNow($state.snapshot(own), password));
+    if (done) password = '';
+    if (done?.state === 'done') [side, own] = ['', null];
+  }
+  /** A token GitHub takes, for the repository that asked for one. */
+  function askToken() {
+    wanted = { repo: target.repo, back: side };
+    token = '';
+    go('token');
+  }
+  const renew = () => act(async () => {
+    await checkPlace({ kind: 'github', repo: wanted.repo, token: token.trim() });
+    [token, saves.ended] = ['', null];
+    side = wanted.back;
+    await refreshSaves({ look: Boolean(now?.linked) });
+  });
   const get = () => act(getIt);
   const follow = (path) => act(async () => {
     moving = false;
@@ -145,8 +184,15 @@
     await refreshSaves();
     await intoPanel();
   }
+  /** This case alone goes there. */
+  async function alone(one) {
+    own = one;
+    if (side === 'place') side = '';
+    await intoPanel();
+  }
   function go(where) {
     refused = '';
+    if (where === 'share') own = null;
     side = where;
     void intoPanel();
   }
@@ -163,7 +209,9 @@
 {#snippet to()}
   <span class="to">To
     {#if view === 'first'}
-      <button class="quiet" data-guide="saves.place" title="Save somewhere else than {place?.where}" onclick={() => go('place')}>{place?.name}</button>
+      <button type="button" class="quiet" data-guide="saves.place" title="{target?.where}. Press to send this case elsewhere" onclick={() => go('place')}>{target?.name}</button>
+    {:else if view === 'share'}
+      <button type="button" class="quiet" title="{own?.where}. Press to choose another place" onclick={() => (own = null)}>{own?.name}</button>
     {:else}
       <span title={place?.where}>{place?.name}</span>
     {/if}
@@ -209,12 +257,12 @@
     {/if}
 
     {#if view === 'run'}
-      <h3>{run.kind === 'save' ? 'Saving' : run.kind === 'get' ? 'Getting it' : 'Putting together'}</h3>
-      <p role="status">{stageWords(run, place?.name)}</p>
+      <h3>{{ save: 'Saving', share: 'Sharing', get: 'Getting it' }[run.kind] ?? 'Putting together'}</h3>
+      <p role="status">{stageWords(run, run.to || place?.name)}</p>
       <div class="bar" aria-hidden="true"><i style:transform="scaleX({runShare(run) ?? 0})"></i></div>
       <div class="end">
         <span class="to">You can go on working.</span>
-        <button class="btn" title={run.kind === 'save' ? 'Stop here; what went already serves the next save' : 'Stop, and change nothing here'}
+        <button class="btn" title={['save', 'share'].includes(run.kind) ? 'Stop here; what went already serves the next time' : 'Stop, and change nothing here'}
                 onclick={() => attempt(stopRun)}>Stop</button>
       </div>
 
@@ -228,21 +276,64 @@
       {/if}
 
     {:else if view === 'place'}
-      <h3>Where should your cases be saved?</h3>
-      <p>Chosen once, for every case.</p>
-      <div class="places"><SavePlaces onchosen={chosen} /></div>
+      {#if place}
+        <h3>Save this case elsewhere</h3>
+        <p>This one alone: the others still go to {place.name}.
+          <button type="button" class="quiet" title="Open Settings, where the place for all cases is chosen" onclick={settings}>Change it for all</button></p>
+        <div class="places"><SavePlaces forCase except={place.where} onchosen={alone} /></div>
+      {:else}
+        <h3>Where should your cases be saved?</h3>
+        <p>Chosen once, for every case. Each is locked apart, with a password of its own.</p>
+        <div class="places"><SavePlaces onchosen={chosen} /></div>
+      {/if}
 
     {:else if view === 'first'}
       <h3>Save this case online</h3>
       <p>{contentWords(now.contents?.entries)}, with every link.</p>
       <form onsubmit={(event) => { event.preventDefault(); void save(); }}>
         <div data-guide="saves.password"><SavePassword bind:password /></div>
-        <p class="small stays">Exports, the Trash and Scout’s files stay on this computer.</p>
+        <p class="small stays">{wholeWords(now.contents)}</p>
+        <p class="small">Exports, the Trash and Scout’s files stay on this computer.</p>
         {@render open()}
         <div class="end">
           {@render to()}
           <button class="btn btn-primary" type="submit" data-guide="saves.press" title="Send the whole case, locked with this password" disabled={!password || busy}>
             {saveLabel(now.contents?.bytes)}
+          </button>
+        </div>
+      </form>
+
+    {:else if view === 'share'}
+      <h3>Share this case</h3>
+      {#if !own}
+        <p>It goes alone to a place of its own, under a new password. Your other cases stay where they are.</p>
+        <div class="places"><SavePlaces forCase except={place?.where} onchosen={alone} /></div>
+      {:else}
+        {#if whole}<p>{contentWords(whole.entries)}, with every link.</p>{/if}
+        <form onsubmit={(event) => { event.preventDefault(); void share(); }}>
+          <SavePassword bind:password label="A new password, for this share" warning="Give it to the others yourself. It opens none of the saves made so far." />
+          <p class="small stays">{wholeWords(whole)}</p>
+          <p class="small">The saves made so far stay {placeSaid(place?.name)}, and the next ones go to the new place.</p>
+          {#if theirs}<p class="small">What {who} saved since is not in it: get that first if it should be.</p>{/if}
+          {@render open()}
+          <div class="end">
+            {@render to()}
+            <button class="btn btn-primary" type="submit" title="Send the whole case there, locked with this password" disabled={!password || busy}>
+              {saveLabel(whole?.bytes, 'Share')}
+            </button>
+          </div>
+        </form>
+      {/if}
+
+    {:else if view === 'token'}
+      <h3>GitHub needs a token</h3>
+      <p>For <span class="path">{wanted.repo}</span></p>
+      <form onsubmit={(event) => { event.preventDefault(); if (token.trim()) void renew(); }}>
+        <SaveToken owner={ownerOf(wanted.repo)} {busy} bind:token />
+        <div class="end">
+          <span><a href={savesTokenLink(wanted.repo)} target="_blank" rel="noopener noreferrer" title="Open github.com with its permission filled in">New token</a></span>
+          <button class="btn btn-primary" type="submit" title="Ask GitHub, and keep it if it answers" disabled={!token.trim() || busy} aria-busy={busy}>
+            <BusyLabel {busy} text="Asking GitHub">Check</BusyLabel>
           </button>
         </div>
       </form>
@@ -332,7 +423,7 @@
       <h3>Saves of this case</h3>
 
     {:else if view === 'options'}
-      <SaveOptions {caseId} state={now} onmoved={() => go('moved')} onsettings={settings} onstopped={onclose} />
+      <SaveOptions {caseId} state={now} onmoved={() => go('moved')} onshare={() => go('share')} onsettings={settings} onstopped={onclose} />
 
     {:else if ended?.state === 'done' && ended.kind === 'save'}
       <h3>Saved</h3>
@@ -340,6 +431,11 @@
       {#if place?.kind === 'folder' && place.name !== place.path.split(/[\\/]/).at(-1)}
         <p class="small">Its own app sends them on, so leave this computer on until it has.</p>
       {/if}
+
+    {:else if ended?.state === 'done' && ended.kind === 'share'}
+      <h3>Shared</h3>
+      <p role="status">{savedWords(ended.result, place?.name)}</p>
+      <p>The others press Bring a case back, then Another place, with <span class="path">{place?.where}</span> and the password.</p>
 
     {:else if ended?.state === 'done'}
       <h3>You have it all</h3>
@@ -351,10 +447,10 @@
     {/if}
 
     {#if refused}<p class="refused" role="alert">{refused}</p>
-    {:else if view !== 'run' && !side && ended?.state === 'failed'}
-      <p class="refused" role="alert">{ended.kind === 'save' ? 'It was not saved.' : 'It was not brought in.'} {sentence(ended.error)}</p>
-    {:else if view !== 'run' && !side && ended?.state === 'cancelled'}
-      <p class="small told" role="status">{ended.kind === 'save' ? 'Stopped. What went already serves the next save.' : 'Stopped. Nothing changed here.'}</p>
+    {:else if view !== 'run' && endedHere?.state === 'failed'}
+      <p class="refused" role="alert">{{ save: 'It was not saved.', share: 'It was not shared.' }[ended.kind] ?? 'It was not brought in.'} {sentence(ended.error)}</p>
+    {:else if view !== 'run' && endedHere?.state === 'cancelled'}
+      <p class="small told" role="status">Stopped. {{ save: 'What went already serves the next save.', share: 'The case is where it was, and what went already serves the next time.' }[ended.kind] ?? 'Nothing changed here.'}</p>
     {/if}
     {#if now?.error && !run && !side && asks !== 'password'}
       <p class="refused" role="alert">{sentence(now.error)}</p>
@@ -362,13 +458,18 @@
         <span></span>
         {#if asks === 'place'}
           <button class="btn btn-primary" title="Say where this case's saves are now" onclick={() => go('moved')}>Choose it again</button>
-        {:else if asks === 'settings'}
-          <button class="btn btn-primary" title="See the repository and its token" onclick={settings}>Open Settings</button>
+        {:else if asks === 'token'}
+          <button class="btn btn-primary" title="Give Azimut a token GitHub takes" onclick={askToken}>Paste a token</button>
         {:else}
           <button class="btn" title="Look there once more" disabled={saves.looking} aria-busy={saves.looking} onclick={() => refreshSaves({ look: true })}>
             <BusyLabel busy={saves.looking} text="Looking">Look again</BusyLabel>
           </button>
         {/if}
+      </div>
+    {:else if wantsToken && view !== 'run'}
+      <div class="end">
+        <span></span>
+        <button class="btn" title="Give Azimut a token GitHub takes" onclick={askToken}>Paste a token</button>
       </div>
     {/if}
   </div>
