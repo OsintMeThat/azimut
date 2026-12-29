@@ -17,11 +17,14 @@
  * places as large as they go next. All of it is pure and answers the same for the same
  * places, and every step takes a view, so a map at any moment of a flight can be laid out
  * the same way.
+ *
+ * **A crowd.** Past `CROWD` places a map says their numbers alone, `#scenes` having every
+ * time, and lays its labels out in the cheapest arrangement only, so a preview never waits.
  */
 import { distance, fromWorld, project, scaleBar, toWorld } from '../plate/geo.js';
 import { MARGIN, PAGE, TYPE, beads, crosses, grown, middle, overlaps, shared, through } from './page.js';
 import { MAX_TILE_ZOOM } from './ground.js';
-import { placeLabels } from './labels.js';
+import { CROWD, placeLabels } from './labels.js';
 import { between, locate, locatorRegion } from './locator.js';
 
 /** A place's dot, its white ring counted, and the least outline of a group's spot. */
@@ -371,9 +374,11 @@ const scaleRoom = ({ scaleRight = false, creditTop = 0 }) => scaleBox({
  * - `depth(places)`: the deepest tile zoom the ground has pixels at over some places.
  * - `line`: the places joined in the video's order.
  */
-export function mapPlan(places, {
+export function mapPlan(all, {
   measure, furniture = [], scaleRight = false, creditTop = 0, world = null, towns = [], depth = () => MAX_TILE_ZOOM, line = false,
 }) {
+  const crowded = all.length > CROWD;
+  const places = crowded ? all.map((one) => ({ ...one, time: '' })) : all;
   const held = [...furniture, scaleRoom({ scaleRight, creditTop })];
   const deepest = closest(depth(places));
   const base = fitView(places, PAGE, ROOM, deepest);
@@ -447,7 +452,7 @@ export function mapPlan(places, {
 
   // the cheapest once its labels are laid out: they only add to what an arrangement costs
   let plan = null;
-  for (const one of best) {
+  for (const one of crowded ? best.slice(0, 1) : best) {
     if (plan && one.cost >= plan.cost) break;
     const whole = finish(one, { places, measure, furniture, scaleRight, creditTop, line });
     if (!plan || whole.cost < plan.cost) plan = whole;

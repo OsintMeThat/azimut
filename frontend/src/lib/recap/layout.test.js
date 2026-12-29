@@ -81,6 +81,20 @@ describe('the labels', () => {
     expect(new Set(wide.labels.map((one) => one.time))).toEqual(new Set(['0:10–0:20']));
   });
 
+  it('are numbers alone past forty places, laid out before a press is felt', () => {
+    // in rows with room for a short time each
+    const rows = (count) => Array.from({ length: count }, (_, i) => place(i + 1, 48 - Math.floor(i / 7) * 0.02, 38 + (i % 7) * 0.05, '0:01'));
+    const times = (count) => plan(rows(count)).labels.filter((one) => one.time).length;
+    expect(times(40)).toBe(40);
+    expect(times(41)).toBe(0);
+    // a road of places closer and closer, the slowest there is: half a minute before, a quarter of a second now
+    const road = Array.from({ length: 150 }, (_, i) => place(i + 1, 48 + i * 0.004, 38 + (i ** 1.8) * 0.0016));
+    const start = performance.now();
+    const laid = plan(road);
+    expect(performance.now() - start).toBeLessThan(4000);
+    expect(new Set([...laid.labels.map((one) => one.number), ...laid.loupes.flatMap((one) => numbers(one.group)).map(String)]).size).toBeGreaterThanOrEqual(150);
+  });
+
   it('answers the same map for the same places', () => {
     expect(plan(TIGHT)).toEqual(plan(TIGHT));
   });

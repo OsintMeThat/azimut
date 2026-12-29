@@ -50,10 +50,16 @@ export const nearest = (box, [x, y]) => [Math.min(Math.max(x, box.x), box.x + bo
 
 const side = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
 /** Whether the segments `a`–`b` and `c`–`d` cross. */
-export const crosses = (a, b, c, d) => side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
+export const crosses = (a, b, c, d) => {
+  // most stand well apart: told by their ends alone
+  if (Math.max(a[0], b[0]) < Math.min(c[0], d[0]) || Math.max(c[0], d[0]) < Math.min(a[0], b[0])
+    || Math.max(a[1], b[1]) < Math.min(c[1], d[1]) || Math.max(c[1], d[1]) < Math.min(a[1], b[1])) return false;
+  return side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
+};
 
 /** Whether the segment `a`–`b` goes through the box. */
 export function through(a, b, box) {
+  if (Math.max(a[0], b[0]) < box.x || Math.min(a[0], b[0]) > box.x + box.w || Math.max(a[1], b[1]) < box.y || Math.min(a[1], b[1]) > box.y + box.h) return false;
   if (contains(box, a) || contains(box, b)) return true;
   const [tl, tr, br, bl] = [[box.x, box.y], [box.x + box.w, box.y], [box.x + box.w, box.y + box.h], [box.x, box.y + box.h]];
   return crosses(a, b, tl, br) || crosses(a, b, tr, bl);

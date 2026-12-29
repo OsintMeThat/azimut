@@ -6,8 +6,9 @@
  * place's dot than to its own while a nearer spot is free.
  *
  * Every label tries the same places round its anchor, near ones first, and takes the
- * cheapest given where the others stand; a few rounds of it settle. Pure and
- * deterministic: the same places always give the same map.
+ * cheapest given where the others stand; a few rounds of it settle. What a place costs is
+ * reckoned only as far as it can still be the cheapest, so a crowd takes no longer than a
+ * press can wait. Pure and deterministic: the same places always give the same map.
  */
 import { crosses, grown, middle, nearest, overlaps, through } from './page.js';
 
@@ -15,6 +16,10 @@ import { crosses, grown, middle, nearest, overlaps, through } from './page.js';
 export const BESIDE = 8;
 const STEPS = [30, 48, 70, 96, 126, 160, 200, 250, 310];
 const AWAY_TURNS = Array.from({ length: 16 }, (_, i) => i * 22.5);
+/** Past this many labels, half the turns and a few rounds: a crowd is laid out as fast as a few. */
+export const CROWD = 40;
+const HALF_TURNS = AWAY_TURNS.filter((_, i) => i % 2 === 0);
+const [ROUNDS, CROWD_ROUNDS] = [12, 3];
 
 const HARD = 1e6; // covering something, or off the page
 const CROSS = 3e4; // a leader over another leader, a dot or a label
@@ -62,9 +67,14 @@ function away({ anchor, w, h }, distance, degrees) {
 /** How far apart two boxes stand, 0 when they touch. */
 const gap = (a, b) => Math.hypot(Math.max(0, a.x - b.x - b.w, b.x - a.x - a.w), Math.max(0, a.y - b.y - b.h, b.y - a.y - a.h));
 
-/** Every place a label tries, near ones first: `{ box, cost, flip, leader }`. */
-const candidates = (item, bounds) => [...beside(item), ...STEPS.flatMap((step) => AWAY_TURNS.map((turn) => away(item, step, turn)))]
-  .filter(({ box }) => box.x >= bounds.x && box.y >= bounds.y && box.x + box.w <= bounds.x + bounds.w && box.y + box.h <= bounds.y + bounds.h);
+/** How far a box goes from a point: a circle round the point that holds it whole. */
+const reachOf = (box, [x, y]) => Math.hypot(Math.max(x - box.x, box.x + box.w - x), Math.max(y - box.y, box.y + box.h - y));
+
+/** Every place a label tries, near ones first: `{ box, cost, flip, leader, reach }`. */
+const candidates = (item, bounds, turns) => [...beside(item), ...STEPS.flatMap((step) => turns.map((turn) => away(item, step, turn)))]
+  .filter(({ box }) => box.x >= bounds.x && box.y >= bounds.y && box.x + box.w <= bounds.x + bounds.w && box.y + box.h <= bounds.y + bounds.h)
+  .map((one) => ({ ...one, reach: reachOf(one.box, middle(item.anchor)), least: one.cost }))
+  .sort((a, b) => a.cost - b.cost);
 
 /**
  * Lay out `items`, each `{ id, anchor, w, h, slip }`, `slip` the width its number takes,
@@ -78,12 +88,24 @@ const candidates = (item, bounds) => [...beside(item), ...STEPS.flatMap((step) =
  * null, and `clear` false when one had to cover something.
  */
 export function placeLabels(items, { bounds, dots = [], taken = [], lines = [] }) {
-  const tries = items.map((item) => candidates(item, bounds).map((one) => {
+  const crowded = items.length > CROWD;
+  const tries = items.map((item) => candidates(item, bounds, crowded ? HALF_TURNS : AWAY_TURNS));
+  const middles = items.map((item) => middle(item.anchor));
+  const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  // each label's marks, the nearest first, so a place looks no farther than it reaches
+  const around = middles.map((own) => dots.map((dot) => ({ dot, away: apart(own, middle(dot.box)) - Math.hypot(dot.box.w, dot.box.h) / 2 }))
+    .sort((a, b) => a.away - b.away));
+  const between = middles.map((own) => middles.map((other) => apart(own, other)));
+  /** What a place costs whatever the other labels do, reckoned the first time it is looked at. */
+  const alone = (one, at) => {
+    if (one.alone !== undefined) return one.alone;
+    const item = items[at];
     let cost = one.cost;
     const own = gap(one.box, item.anchor);
     let stray = 0;
     for (const box of taken) if (overlaps(one.box, box, APART)) cost += HARD;
-    for (const dot of dots) {
+    for (const { dot, away: far } of around[at]) {
+      if (far > one.reach + own + CLEAR) break;
       if (dot.id !== item.id) stray = Math.max(stray, own - gap(one.box, dot.box));
       if (overlaps(one.box, dot.box, dot.id === item.id ? 0 : CLEAR)) cost += HARD;
       else if (one.leader && dot.id !== item.id && through(...one.leader, grown(dot.box, 3))) cost += CROSS;
@@ -91,41 +113,60 @@ export function placeLabels(items, { bounds, dots = [], taken = [], lines = [] }
     if (stray > 0) cost += STRAY + stray;
     if (one.leader) for (const box of taken) if (through(...one.leader, box)) cost += CROSS;
     for (const [a, b] of lines) if (through(a, b, one.box)) cost += LINE;
-    return { ...one, cost };
-  }));
-  const chosen = tries.map((list) => list.reduce((best, one) => (!best || one.cost < best.cost ? one : best), null));
-  const against = (one, at) => {
-    let cost = one.cost;
-    chosen.forEach((other, index) => {
-      if (index === at || !other) return;
+    one.alone = cost;
+    return cost;
+  };
+  /** The cheapest of a label's places by `price`, `from` unless one gains on it. */
+  const cheapest = (list, price, from = null) => {
+    let [best, least] = [from, from ? price(from, Infinity) : Infinity];
+    for (const one of list) {
+      // the least it can cost, as far as is known: those left in the list cost more
+      if (one.least >= least) break;
+      if (one.alone >= least) continue;
+      const cost = price(one, least);
+      // only a real gain moves a label, so two never swap for ever
+      if (cost < least - 1e-6 || !best) [best, least] = [one, cost];
+    }
+    return best;
+  };
+  const chosen = tries.map((list, at) => cheapest(list, (one) => alone(one, at)));
+  /** What a place costs beside the other labels, given up once it is past `most`. */
+  const against = (one, at, most = Infinity) => {
+    let cost = alone(one, at);
+    for (let index = 0; index < chosen.length && cost < most; index += 1) {
+      const other = chosen[index];
+      if (index === at || !other || between[at][index] > one.reach + other.reach + APART) continue;
       if (overlaps(one.box, other.box, APART)) cost += HARD;
       if (other.leader && through(...other.leader, one.box)) cost += CROSS;
       if (one.leader && through(...one.leader, other.box)) cost += CROSS;
       if (one.leader && other.leader && crosses(...one.leader, ...other.leader)) cost += CROSS;
-    });
+    }
     return cost;
   };
-  let costs = [];
-  for (let round = 0; round < 12; round += 1) {
-    let moved = false;
+  // how many moves there were when each label last chose: with none since, it would choose the same
+  const seen = items.map(() => -1);
+  let moves = 0;
+  for (let round = 0; round < (crowded ? CROWD_ROUNDS : ROUNDS); round += 1) {
+    const before = moves;
+    // what is known by now of each place's cost puts the hopeless ones last
+    if (round < 3) {
+      for (const list of tries) {
+        for (const one of list) one.least = one.alone ?? one.cost;
+        list.sort((a, b) => a.least - b.least);
+      }
+    }
     tries.forEach((list, at) => {
-      let best = null;
-      for (const one of list) {
-        if (best && one.cost >= best.cost) continue;
-        const cost = against(one, at);
-        if (!best || cost < best.cost - 1e-6) best = { one, cost };
+      if (!chosen[at] || seen[at] === moves) return;
+      const best = cheapest(list, (one, most) => against(one, at, most), chosen[at]);
+      if (best !== chosen[at]) {
+        chosen[at] = best;
+        moves += 1;
       }
-      if (best && best.one !== chosen[at]) {
-        // only a real gain moves a label, so two never swap for ever
-        if (against(chosen[at], at) - best.cost > 1e-6) {
-          chosen[at] = best.one;
-          moved = true;
-        }
-      }
+      seen[at] = moves;
     });
-    costs = chosen.map((one, at) => (one ? against(one, at) : HARD));
-    if (!moved) break;
+    if (moves === before) break;
   }
+  const costs = chosen.map((one, at) => (one ? against(one, at) : HARD));
   return {
     labels: chosen.map((one, at) => ({ id: items[at].id, box: one?.box ?? null, flip: one?.flip ?? false, leader: one?.leader ?? null })),
     clear: costs.every((cost) => cost < HARD),
