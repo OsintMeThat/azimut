@@ -2677,7 +2677,7 @@ the proof sent to the Trash gives it back to geolocate at its own time, and rest
 from there it is proved again (`GET /cases/{id}/scenes`, whose `taken` names the drafts
 a proof in the case cites). A proof that took up no scene gives its passages back as one
 new scene, named after it, leaving out any passage a scene of the clip already holds. A draft
-whose place nobody checked and that states no scene gives none.
+whose place nobody checked and that states no scene gives none, and its delete asks nothing about one.
 **A scene still to prove says where it stands**, by a small mark: an empty ring *To
 geolocate*, a ring holding a dot *In progress* once captures were filed for it on the map,
 the solid accent *Geolocating* while it is the one being looked for, its row ringed.

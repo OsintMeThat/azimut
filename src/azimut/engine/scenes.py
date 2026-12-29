@@ -741,6 +741,7 @@ def _proof_row(lookup: Lookup, name: str, spec: dict[str, Any], scene: dict[str,
         "plus_code": geo_engine.plus_code(first["lat"], first["lon"]) if first else "",
         "state": state,
         "abandoned": abandoned,
+        "gives_scene": gives_scene(spec),
         "png": _existing(case, layout.proof_export_rel(name)),
         "thumb": thumb,
         "when": spec.get("when") or None,
@@ -1010,8 +1011,9 @@ def proof_slides(case: Case, specs: list[tuple[str, dict[str, Any]]]) -> dict[st
     `file_title`), its place among the video's scenes, drafts
     included (``order``, the colour Inspect's bar gives it), and its place among the
     video's proofs as Geo Proof's strip lays them out (``slide`` of ``slides``: clip
-    order, the abandoned ones last), and whether a video thread posts it (``postable``:
-    it states a place). A proof on photos is left out.
+    order, the abandoned ones last), whether a video thread posts it (``postable``:
+    it states a place) and whether deleting it can give a scene back (``gives_scene``).
+    A proof on photos is left out.
 
     One pass for the whole list: the frames looked up in batches, the works and the
     proofs' entities read once, so the list of 300 proofs does not ask per row.
@@ -1031,7 +1033,7 @@ def proof_slides(case: Case, specs: list[tuple[str, dict[str, Any]]]) -> dict[st
         return {}
     places = scene_places(case, sorted(videos), (specs, origins), inspectwork.subject_specs(case))
     entities = _by_attr(case, "proof", "spec")
-    by_video: dict[str, list[tuple[bool, tuple[float, float], str, bool]]] = {}
+    by_video: dict[str, list[tuple[bool, tuple[float, float], str, bool, bool]]] = {}
     for name, spec in specs:
         scene = scenes.get(name)
         if scene is None or scene["video"] not in videos:
@@ -1039,12 +1041,12 @@ def proof_slides(case: Case, specs: list[tuple[str, dict[str, Any]]]) -> dict[st
         attrs = (entities.get(layout.proof_spec_rel(name)) or {}).get("attrs") or {}
         state, _abandoned = proof_state(states_place(spec), attrs)
         by_video.setdefault(scene["video"], []).append(
-            (state == ABANDONED, _order({"kind": "proof", **scene}), name, state == PROVED)
+            (state == ABANDONED, _order({"kind": "proof", **scene}), name, state == PROVED, gives_scene(spec))
         )
     out: dict[str, dict[str, Any]] = {}
     for video, rows in by_video.items():
         rows.sort(key=lambda row: (row[0], row[1]))
-        for at, (_left, _when, name, placed) in enumerate(rows):
+        for at, (_left, _when, name, placed, gives) in enumerate(rows):
             out[name] = {
                 "video": video,
                 "video_title": videos[video],
@@ -1052,6 +1054,7 @@ def proof_slides(case: Case, specs: list[tuple[str, dict[str, Any]]]) -> dict[st
                 "slide": at + 1,
                 "slides": len(rows),
                 "postable": placed,
+                "gives_scene": gives,
             }
     return out
 
@@ -1416,6 +1419,13 @@ def state_proof_scene(
     return {"proof": name, **(proof_scene(spec, origins) or {})}
 
 
+def gives_scene(spec: dict[str, Any]) -> bool:
+    """Whether a proof of a video has a scene to give back as it is deleted (`give_back`).
+    A draft nobody checked that states no scene has none: the To-do never counted it
+    (`unplaced_proofs`), so giving one back would ask for a scene nobody marked."""
+    return stated_scene(spec) is not None or states_place(spec) or not satellite_engine.spec_points(spec)
+
+
 def _same_moment(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
     if abs(a["start"] - b["start"]) >= 1e-6:
         return False
@@ -1434,9 +1444,8 @@ def give_back(case: Case, proof: dict[str, Any], leaving: set[str]) -> list[str]
     proof's title. A moment a scene of the work already holds is not given twice. A
     proof that took a scene up, or already gave one back, adds nothing:
     that scene is still in a work, and shows again on its own once no proof in the case
-    cites it. Nor does a proof on no video, or one whose video leaves with it, nor a draft
-    nobody checked that states no scene: the To-do never counted it (`unplaced_proofs`),
-    so giving one back would ask for a scene nobody marked.
+    cites it. Nor does a proof on no video, or one whose video leaves with it, nor one
+    with no scene to give (`gives_scene`), which the delete asks nothing about.
 
     The ids added are written on the proof (``scene.gave``) before its file moves to
     the Trash. Restored, it cites them again, which hides them as a taken draft is
@@ -1456,9 +1465,9 @@ def give_back(case: Case, proof: dict[str, Any], leaving: set[str]) -> list[str]
         holder = case.find_entity(attr="path", value=video) if video else None
         if video is None or holder is None or holder["id"] in leaving:
             return []
-        stated = stated_scene(spec)
-        if stated is None and satellite_engine.spec_points(spec) and not states_place(spec):
+        if not gives_scene(spec):
             return []
+        stated = stated_scene(spec)
         cited = cited_drafts(stated)
         if cited & inspectwork.scene_ids(case):
             return []

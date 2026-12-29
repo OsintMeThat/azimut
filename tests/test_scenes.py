@@ -852,6 +852,10 @@ def test_a_draft_nobody_checked_that_states_no_scene_gives_none_back(client, tmp
     point = {"coords": "16.018740, 45.528599", **({} if checked else {"proposed": True})}
     _proof(client, cid, "Draft", _cut(client, cid, video, 2.0), points=[point])
 
+    # what the delete asks follows, from the Open list and from the video's slides
+    listed = client.get(f"/api/cases/{cid}/proofs").json()
+    assert [row["gives_scene"] for row in [*listed, *_scenes(client, cid, video)["scenes"]]] == [checked, checked]
+
     assert client.delete(f"/api/cases/{cid}/proofs/Draft").status_code == 200
 
     assert [d["label"] for d in _drafts(client, cid, video)] == (["Draft"] if checked else [])

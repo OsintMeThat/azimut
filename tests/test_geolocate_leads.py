@@ -200,6 +200,30 @@ def test_a_proof_holding_several_scenes_ends_each_of_them(client, tmp_path):
 
 
 @needs_ffmpeg
+def test_the_proof_made_from_a_scene_decides_over_an_older_one_that_gave_it_back(client, tmp_path):
+    """A placed proof thrown away gives its scene back, and the analyst starts it again. The old
+    one restored cites the scene still: the leads of the new work stay until it states its place."""
+    cid = _case(client)
+    video = _video(client, cid, tmp_path)
+    cut = client.post(f"/api/cases/{cid}/inspect/save-frames", json={"items": [{"path": video, "time": 1.5}]})
+    base = {"panels": [{"id": "p0", "src": cut.json()["saved"][0]["item"]["path"]}]}
+    scene = {"video": video, "moments": [{"start": 1, "end": 2}]}
+    client.post(f"/api/cases/{cid}/proofs", json={"title": "Old", "spec": {**base, "coordsText": PLACE, "scene": scene}})
+    gone = client.delete(f"/api/cases/{cid}/proofs/Old").json()
+    back = _stored(client, cid, video)[0]["id"]
+    _geolocate(client, cid, video, back)
+    lead = _drop(client, cid).json()["lead"]
+    again = {**base, "scene": {**scene, "draft": back}}
+    client.post(f"/api/cases/{cid}/proofs", json={"title": "New", "spec": again})
+
+    assert client.post(f"/api/cases/{cid}/trash/{gone['trash']}/restore").status_code == 200
+
+    assert _held(client, cid)["proof"] == "New"
+    client.post(f"/api/cases/{cid}/proofs", json={"name": "New", "title": "New", "spec": {**again, "description": "x"}})
+    assert _stored(client, cid, video)[0]["leads"] == [lead]
+
+
+@needs_ffmpeg
 def test_a_proof_laying_a_picture_out_erases_its_leads(client):
     cid = _case(client)
     photo = _upload(client, cid)

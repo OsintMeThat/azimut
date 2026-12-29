@@ -59,13 +59,13 @@ def _taken(specs: list[tuple[str, dict[str, Any]]]) -> set[str]:
     return taken
 
 
-def _holder(specs: list[tuple[str, dict[str, Any]]], draft_id: str) -> tuple[str, dict[str, Any]] | None:
-    """The proof that holds this scene, taken up or among the others it cites, its
-    name and spec, or None."""
-    for name, spec in specs:
-        if draft_id in scenes_engine.cited_drafts(scenes_engine.stated_scene(spec)):
-            return name, spec
-    return None
+def _holders(specs: list[tuple[str, dict[str, Any]]], draft_id: str) -> list[tuple[str, dict[str, Any]]]:
+    """The proofs that hold this scene, name and spec: those that took it up, else those
+    citing it among the others they gave back. A proof made from the scene is the one at
+    work on it, whatever an older one restored from the Trash still cites."""
+    stated = [(name, spec, scenes_engine.stated_scene(spec)) for name, spec in specs]
+    took = [(name, spec) for name, spec, scene in stated if scene and scene["draft"] == draft_id]
+    return took or [(name, spec) for name, spec, scene in stated if draft_id in scenes_engine.cited_drafts(scene)]
 
 
 def _settled(specs: list[tuple[str, dict[str, Any]]], path: str, draft_id: str, kind: str) -> bool:
@@ -76,11 +76,7 @@ def _settled(specs: list[tuple[str, dict[str, Any]]], path: str, draft_id: str, 
     until the place is set."""
     if kind == "image":
         return any(scenes_engine.states_place(spec) for _name, spec in scenes_engine.laid_out_by(specs, path))
-    return any(
-        scenes_engine.states_place(spec)
-        for _name, spec in specs
-        if draft_id in scenes_engine.cited_drafts(scenes_engine.stated_scene(spec))
-    )
+    return any(scenes_engine.states_place(spec) for _name, spec in _holders(specs, draft_id))
 
 
 def _kinds(case: Case, paths: list[str]) -> dict[str, str]:
@@ -185,9 +181,9 @@ def current(
         times = (collages if collages is not None else scenes_engine.collage_times(case)).get(video, [])
         footage = scenes_engine.Footage(scenes_engine.strip_times(spec, video), times)
     row = _placed(scene_row(case, video, draft, kind, footage), _orders(case, [video], proofs, specs))
-    holder = _holder(proofs[0], draft["id"]) if kind != "image" else None
-    if holder is not None:
-        row["proof"] = holder[0]
+    holders = _holders(proofs[0], draft["id"]) if kind != "image" else []
+    if holders:
+        row["proof"] = holders[0][0]
     # what the case calls its file, which the pill names
     return {**row, "file_title": scenes_engine.file_title(item, video), "since": held["since"]}
 
