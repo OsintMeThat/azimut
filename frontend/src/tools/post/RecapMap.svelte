@@ -1,29 +1,34 @@
 <script>
   /**
-   * The recap's picture, in the thread's column: the places on a map (`lib/recapMap.js`)
-   * or the proofs sheet. The map takes a few choices, each redrawn at once on a small
-   * preview of what goes out: its ground (Satellite or Map), a dashed line joining the
-   * places in the video's order, and the signature and the Azimut mark, as the analyst's
-   * default proof style has them. The composer draws it whole and files it when the
-   * thread needs its picture (`post/threadSheet.js` `makeRecapMap`), never on a choice.
+   * The recap's picture, in the thread's column: the places on a map (`lib/recapMap.js`),
+   * the same map with a picture of each scene round it, or the proofs sheet. The map takes
+   * a few choices, each redrawn at once on a small preview of what goes out: its ground
+   * (Satellite or Map), a dashed line joining the places in the video's order, and the
+   * signature and the Azimut mark, as the analyst's default proof style has them. The
+   * composer draws it whole and files it when the thread needs its picture
+   * (`post/threadSheet.js` `makeRecapMap`), never on a choice.
    *
    * Local first: the preview is drawn on a plain ground until the analyst asks for the
-   * map (`live`): Show the map, a pick of Map or of a ground. Places too close together
-   * for a map leave the sheet, and a line says so.
+   * map (`live`): Show the map, a pick of a map or of a ground. Its towns, its countries
+   * and its footage are the app's and the case's own, so they need no press. Places too
+   * close together for a map leave the sheet, and a line says so.
    */
-  import '@fontsource/inter/latin-400.css';
-  import '@fontsource/inter/latin-600.css';
-  import '@fontsource/inter/latin-700.css';
   import Icon from '../../components/Icon.svelte';
   import { api } from '../../lib/api.js';
   import { myLogoUrl } from '../../lib/myLogo.js';
   import { defaultProofTemplate } from '../../lib/proofTemplates.js';
   import {
-    BACKGROUNDS, BACKGROUND_NAMES, loadAppTile, mapOptions, recapFit, recapMapPreview, recapPlaces,
+    BACKGROUNDS, BACKGROUND_NAMES, MOST_SCENES, hasAppTile, loadAppTile, mapKind, mapOptions, recapFit, recapMapPreview, recapPlaces,
+    recapTowns, scenesFit,
   } from '../../lib/recapMap.js';
+  import { footageLoader } from '../../lib/recap/footage.js';
+  import { loadType } from '../../lib/recap/type.js';
   import { prefs, templatesState } from '../../lib/state.svelte.js';
 
   let {
+    /** The case and the video of the thread, for its towns and its footage. */
+    caseId = '',
+    video = null,
     /** The places the thread posts (`videoThread.videoSlides`), null while read. */
     slides = null,
     /** What the recap carries: 'map' or 'sheet'. */
@@ -32,7 +37,7 @@
     options = {},
     /** Whether the map's tiles may be asked for: the analyst pressed for the map. */
     live = false,
-    /** `(kind)`: the recap carries the map or the sheet. */
+    /** `(kind)`: the recap carries `map`, the map with its `scenes`, or the `sheet`. */
     onrecap,
     /** `(patch)`: a choice changed. */
     onoptions,
@@ -46,9 +51,26 @@
 
   const places = $derived(recapPlaces(slides ?? []));
   const fit = $derived(recapFit(places));
+  const pictured = $derived(scenesFit(places));
   const wanted = $derived(mapOptions(options));
-  const onMap = $derived(recap === 'map' && fit.ok);
-  const tooClose = $derived(slides !== null && !fit.ok);
+  /** What the recap shows: `map`, `scenes` or `sheet`. */
+  const shows = $derived((recap === 'map' && mapKind(places, wanted)) || 'sheet');
+  const onMap = $derived(shows !== 'sheet');
+  const noMap = $derived(slides !== null && !onMap && !fit.ok);
+
+  const KINDS = $derived([
+    {
+      id: 'map', name: 'Map', off: !fit.ok,
+      title: fit.ok ? 'The places on a map, numbered as the recap lists them' : 'No map for these places',
+    },
+    {
+      id: 'scenes', name: 'With scenes', off: !pictured.ok,
+      title: pictured.ok ? 'The map with a picture of each scene round it, tied to its place'
+        : pictured.why === 'many' ? `Up to ${MOST_SCENES} places, and this video has ${places.length}` : 'No map for these places',
+    },
+    { id: 'sheet', name: 'Proofs sheet', off: false, title: "The proofs' pictures side by side, numbered" },
+  ]);
+  const GROUND_TITLES = { satellite: 'Satellite imagery, a little darkened so the numbers stand out', map: 'The street map, paled so the numbers stand out' };
 
   // What signs it: the analyst's default proof style, their logo and their handle.
   let providers = $state([]);
@@ -69,20 +91,27 @@
     picture.src = myLogoUrl();
   });
 
+  // read once for these places and this video, whatever is chosen after
+  const footage = $derived(footageLoader(caseId, video));
+  const towns = $derived(recapTowns(places, api.get).catch(() => null));
+
   // The preview, drawn again on each change: the last asked wins, and the one before is let go.
   let shown = $state(null); // { url, revoke, missing }
   let drawing = $state(false);
   let turn = 0;
   $effect(() => {
     if (!onMap) return;
-    const ask = { places, fit, wanted, live, providers, logo, handle, style };
+    const ask = { places, wanted, live, providers, logo, handle, style, footage, towns };
     const mine = ++turn;
     drawing = true;
     (async () => {
       try {
-        await Promise.all([document.fonts?.load?.('600 16px Inter'), document.fonts?.load?.('700 16px Inter')]);
-        const next = await preview(ask.places, ask.fit, ask.wanted, {
-          providers: ask.providers, loadTile: ask.live ? loadAppTile : null, style: ask.style, logo: ask.logo, handle: ask.handle,
+        const [named] = await Promise.all([ask.towns, loadType()]);
+        if (mine !== turn) return;
+        const next = await preview(ask.places, ask.wanted, {
+          providers: ask.providers, style: ask.style, logo: ask.logo, handle: ask.handle,
+          towns: named, loadPicture: ask.footage,
+          loadTile: ask.live ? loadAppTile : null, hasTile: ask.live ? hasAppTile : null,
         });
         if (mine !== turn) return next.revoke();
         shown?.revoke();
@@ -109,14 +138,13 @@
   <div class="rm-row" role="radiogroup" aria-label="Recap picture">
     <span class="label">Recap picture</span>
     <div class="rm-seg">
-      <button type="button" class="btn btn-sm" class:btn-primary={onMap} class:btn-ghost={!onMap} role="radio" aria-checked={onMap}
-        disabled={!fit.ok} title={fit.ok ? 'The places on a map, numbered as the recap lists them' : 'No map for these places'}
-        onclick={() => !onMap && onrecap?.('map')}>Map</button>
-      <button type="button" class="btn btn-sm" class:btn-primary={!onMap} class:btn-ghost={onMap} role="radio" aria-checked={!onMap}
-        title="The proofs' pictures side by side, numbered" onclick={() => onMap && onrecap?.('sheet')}>Proofs sheet</button>
+      {#each KINDS as one (one.id)}
+        <button type="button" class="btn btn-sm" class:btn-primary={shows === one.id} class:btn-ghost={shows !== one.id} role="radio"
+          aria-checked={shows === one.id} disabled={one.off} title={one.title} onclick={() => shows !== one.id && onrecap?.(one.id)}>{one.name}</button>
+      {/each}
     </div>
   </div>
-  {#if tooClose}
+  {#if noMap}
     <p class="rm-note" data-testid="recap-fallback">{fit.why === 'none'
       ? 'These places have no point to put on a map, so the recap shows the proofs sheet.'
       : 'These places are too close together for a map, so the recap shows the proofs sheet.'}</p>
@@ -140,7 +168,7 @@
       <div class="rm-seg">
         {#each Object.keys(BACKGROUNDS) as one (one)}
           <button type="button" class="btn btn-sm" class:btn-primary={wanted.background === one} class:btn-ghost={wanted.background !== one}
-            role="radio" aria-checked={wanted.background === one} onclick={() => choose({ background: one })}>{BACKGROUND_NAMES[one]}</button>
+            role="radio" aria-checked={wanted.background === one} title={GROUND_TITLES[one]} onclick={() => choose({ background: one })}>{BACKGROUND_NAMES[one]}</button>
         {/each}
       </div>
     </div>

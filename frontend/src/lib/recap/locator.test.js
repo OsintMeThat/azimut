@@ -1,0 +1,68 @@
+import { describe, expect, it } from 'vitest';
+import world from '../plate/world.json';
+import { between, countryOf, locate, locatorRegion } from './locator.js';
+
+/** Where in the world a recap map is, from the bundled outlines alone. */
+
+const RAD = Math.PI / 180;
+const half = (region) => Math.asin(region.half) / RAD;
+const region = (lat, lon, country = '') => locatorRegion(world, [{ lat, lon, country }]);
+
+describe('the country', () => {
+  it('is the one the case says, else the one the point falls in', () => {
+    expect(countryOf(world, { lon: 45.2, lat: 15.9 }).name).toBe('Yemen');
+    expect(countryOf(world, { lon: 45.2, lat: 15.9 }, 'Saudi Arabia').name).toBe('Saudi Arabia');
+    // the case's name for a country, not the outline's
+    expect(countryOf(world, { lon: 23.6, lat: -2.9 }).name).toBe('DR Congo');
+    expect(countryOf(world, { lon: -98, lat: 39 }, 'United States').area.n).toBe('United States of America');
+  });
+
+  it('is not said for a disputed area nor at sea', () => {
+    const disputed = countryOf(world, { lon: 34.2, lat: 45.2 });
+    expect(disputed.area).toBeTruthy();
+    expect(disputed.name).toBeNull();
+    expect(countryOf(world, { lon: -30, lat: 0 })).toEqual({ name: null, area: null });
+  });
+});
+
+describe('the view', () => {
+  it('frames the country whole, its spot inside', () => {
+    const yemen = region(15.9, 45.17);
+    expect(yemen.names).toEqual(['Yemen']);
+    const box = { x: 100, y: 50, w: 236, h: 188 };
+    for (const corner of [[42.6, 16.4], [52.2, 15.6], [43.4, 12.6], [52, 19]]) {
+      const [x, y] = locate(yemen, box, corner);
+      expect([x > 100, x < 336, y > 50, y < 238], String(corner)).toEqual([true, true, true, true]);
+    }
+    expect(half(yemen)).toBeLessThan(8);
+  });
+
+  it('leaves out a country\'s far islands and keeps a small one readable', () => {
+    // France from Paris: Europe, not Guiana
+    expect(half(region(48.85, 2.35))).toBeLessThan(12);
+    expect(half(region(49.8, 6.1))).toBeCloseTo(5, 5);
+    // the largest is held to what an inset can show
+    expect(half(region(61, 90))).toBeLessThanOrEqual(40.001);
+  });
+
+  it('widens round islands until some land a reader knows stands inside', () => {
+    const seen = (one, [lon, lat]) => {
+      const [x, y] = locate(one, { x: 0, y: 0, w: 236, h: 188 }, [lon, lat]);
+      return x > 0 && x < 236 && y > 0 && y < 188;
+    };
+    expect(seen(region(-11.6, 43.3, 'Comoros'), [40, -13])).toBe(true); // Mozambique
+    expect(seen(region(19.7, -155.5, 'United States'), [-120, 38])).toBe(true); // California
+    expect(seen(region(-16.8, 179.9, 'Fiji'), [146, -20])).toBe(true); // Queensland
+  });
+
+  it('names both countries of a map over a border', () => {
+    const both = locatorRegion(world, [{ lat: 31.8, lon: 35.9 }, { lat: 33.5, lon: 36.3 }]);
+    expect(both.names).toEqual(['Jordan', 'Syria']);
+  });
+});
+
+it('finds the middle of places on either side of the 180th meridian', () => {
+  const [lon, lat] = between([[179, 0], [-179, 0]]);
+  expect(Math.abs(lon)).toBeCloseTo(180, 6);
+  expect(lat).toBeCloseTo(0, 6);
+});

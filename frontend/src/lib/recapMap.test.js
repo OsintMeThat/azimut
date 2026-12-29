@@ -1,16 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  BACKGROUNDS, MAP_FRAME, MAP_HEIGHT, MAP_MAX_BYTES, MAP_WIDTH, MIN_SPREAD, PREVIEW_HEIGHT, PREVIEW_WIDTH, SCALE_BAR,
-  buildRecapMap, drawRecapMap, groundTiles, mapOptions, recapCredit, recapFit, recapMapPreview, recapPlaces, recapPlate,
-  scaleCorner, scalePlace, sceneHex, signing,
+  BACKGROUNDS, MAP_HEIGHT, MAP_MAX_BYTES, MAP_WIDTH, MIN_SPREAD, MOST_SCENES, PREVIEW_HEIGHT, PREVIEW_WIDTH,
+  buildRecapMap, creditLines, drawRecapMap, inCountry, mapKind, mapOptions, recapCredit, recapFit, recapMapPreview, recapPlaces,
+  recapTowns, scaleCorner, scenesFit, signBoxes, signing, townsBox,
 } from './recapMap.js';
 import { SIG_MARGIN, SIG_TEXT_SIZE } from './composer.js';
-import { project } from './plate/geo.js';
-import { sceneColorAt } from './scenes.js';
+import { overlaps } from './recap/page.js';
 
 /**
  * The recap map of a video thread, drawn on a canvas that writes down what it is asked
- * to draw: the browser draws the real one (the e2e screenshot), these hold its rules.
+ * to draw: how it is laid out is held in `recap/`'s own tests, these hold what goes in it.
  */
 
 /** A canvas whose context takes every call and keeps them. */
@@ -18,11 +17,12 @@ function recorder({ sizes = () => 400_000 } = {}) {
   const made = [];
   const makeCanvas = (width, height) => {
     const calls = [];
-    const state = {};
-    const ctx = new Proxy(state, {
+    const ctx = new Proxy({}, {
       get(target, key) {
         if (key in target) return target[key];
-        if (key === 'measureText') return (text) => ({ width: String(text).length * 9 });
+        if (key === 'canvas') return canvas;
+        if (key === 'measureText') return (text) => ({ width: String(text).length * (Number(/(\d+)px/.exec(target.font)?.[1] ?? 20) * 0.56) });
+        if (key === 'getImageData') return () => ({ data: new Uint8ClampedArray(32 * 18 * 4).fill(120) });
         return (...args) => { calls.push({ op: key, args, fill: target.fillStyle }); };
       },
       set(target, key, value) { target[key] = value; return true; },
@@ -30,7 +30,7 @@ function recorder({ sizes = () => 400_000 } = {}) {
     const canvas = {
       width, height, calls,
       getContext: () => ctx,
-      convertToBlob: async ({ type, quality }) => new Blob([new Uint8Array(Math.min(sizes(quality), 2_000_000))], { type }),
+      convertToBlob: async ({ type, quality }) => new Blob([new Uint8Array(sizes(quality))], { type }),
     };
     made.push(canvas);
     return canvas;
@@ -38,96 +38,84 @@ function recorder({ sizes = () => 400_000 } = {}) {
   return { made, makeCanvas };
 }
 
-const slide = (name, lat, lon, order, extra = {}) => ({
-  name, title: name, row: { color: sceneColorAt(order), points: [{ lat, lon, coords: `${lat}, ${lon}` }] }, ...extra,
+const slide = (name, lat, lon, extra = {}, row = {}) => ({
+  name, title: name, row: { points: [{ lat, lon, coords: `${lat}, ${lon}` }], ...row }, ...extra,
 });
-const SLIDES = [slide('bridge', 16.05, 44.1, 0), slide('gate', 16.21, 44.32, 1), slide('village', 15.92, 44.55, 2)];
+const SLIDES = [
+  slide('bridge', 16.05, 44.1, { moments: [{ start: 18, end: 49 }, { start: 5, end: 7 }] }, { place: 'Al Jawf, Yemen', footage: 'frames/bridge.jpg' }),
+  slide('gate', 16.21, 44.32, { moments: [{ start: 60, end: null }] }),
+  slide('village', 15.92, 44.55, { moments: [] }, { at: [40] }),
+];
+const PLACES = recapPlaces(SLIDES);
 const PROVIDERS = [
   { id: BACKGROUNDS.satellite, attribution: 'Esri, Vantor, Earthstar Geographics, and the GIS User Community' },
   { id: BACKGROUNDS.map, attribution: '© OpenStreetMap contributors, openstreetmap.org/copyright' },
 ];
+const TOWNS = { towns: [{ name: 'Al Hazm', lat: 16.1, lon: 44.4, country: 'Yemen', population: 30_000 }], attribution: '© GeoNames (CC BY 4.0)' };
 const texts = (canvas) => canvas.calls.filter((c) => c.op === 'fillText').map((c) => String(c.args[0]));
+/** The map drawn, its page and what was written on it. */
+const draw = async (options = {}, deps = {}, places = PLACES) => {
+  const { made, makeCanvas } = recorder();
+  const drawn = await drawRecapMap(places, options, { providers: PROVIDERS, world: null, makeCanvas, ...deps });
+  return { ...drawn, made, page: drawn.canvas, words: texts(drawn.canvas) };
+};
 
 describe('the places it pins', () => {
-  it('numbers them as #scenes does and colours them as the strip does', () => {
-    const places = recapPlaces(SLIDES);
-    expect(places.map((one) => [one.number, one.name, one.colour])).toEqual([
-      [1, 'bridge', '#40c4ff'], [2, 'gate', '#ff5252'], [3, 'village', '#69f0ae'],
+  it('numbers them as #scenes does, with their times in the video, their country and their footage', () => {
+    expect(PLACES).toEqual([
+      { number: 1, name: 'bridge', time: '0:05–0:07 +1', lat: 16.05, lon: 44.1, country: 'Yemen', footage: 'frames/bridge.jpg', at: 6 },
+      { number: 2, name: 'gate', time: '1:00', lat: 16.21, lon: 44.32, country: '', footage: null, at: 60 },
+      { number: 3, name: 'village', time: '', lat: 15.92, lon: 44.55, country: '', footage: null, at: 40 },
     ]);
-    expect(sceneHex('var(--anno-3)')).toBe('#ffd740');
   });
 
   it('leaves off a place with no point, its number kept by the others', () => {
     const places = recapPlaces([SLIDES[0], { name: 'blank', row: { points: [{ coords: 'text' }] } }, SLIDES[2]]);
     expect(places.map((one) => one.number)).toEqual([1, 3]);
+    expect(recapPlaces(null)).toEqual([]);
+  });
+
+  it('take the country of the nearest town where the case does not know theirs', () => {
+    expect(inCountry(PLACES, TOWNS.towns).map((one) => one.country)).toEqual(['Yemen', 'Yemen', 'Yemen']);
+    expect(inCountry(recapPlaces([slide('sea', 10, 60)]), TOWNS.towns)[0].country).toBe('');
   });
 });
 
-describe('the framing', () => {
-  it('frames every place inside the page, clear of the edges where the scale, the signature and the credit stand', () => {
-    const places = recapPlaces(SLIDES);
-    const fit = recapFit(places);
-    expect(fit.ok).toBe(true);
-    for (const one of places) {
-      const [x, y] = project(fit.view, MAP_FRAME, [one.lon, one.lat]);
-      expect(x / MAP_FRAME.width).toBeGreaterThan(0.1);
-      expect(x / MAP_FRAME.width).toBeLessThan(0.9);
-      expect(y / MAP_FRAME.height).toBeGreaterThan(0.15);
-      expect(y / MAP_FRAME.height).toBeLessThan(0.75);
-    }
-    // the places fill the room left them on their tighter side: as close as the page allows
-    const at = places.map((one) => project(fit.view, MAP_FRAME, [one.lon, one.lat]));
-    const spread = (axis) => Math.max(...at.map((p) => p[axis])) - Math.min(...at.map((p) => p[axis]));
-    const filled = Math.max(spread(0) / (MAP_FRAME.width * 0.76), spread(1) / (MAP_FRAME.height * 0.58));
-    expect(filled).toBeCloseTo(1, 3);
+describe('what these places can show', () => {
+  const again = slide('again', 16.05, 44.1);
+  const few = recapPlaces(SLIDES);
+  const many = recapPlaces(Array.from({ length: MOST_SCENES + 1 }, (_, i) => slide(`p${i}`, 16 + i * 0.1, 44)));
+
+  it('says why when a map cannot tell them apart', () => {
+    expect(recapFit([])).toEqual({ ok: false, why: 'none' });
+    expect(recapFit(few.slice(0, 1))).toEqual({ ok: false, why: 'one' });
+    // the same point twice is one place
+    expect(recapFit(recapPlaces([SLIDES[0], again]))).toEqual({ ok: false, why: 'one' });
+    expect(recapFit(recapPlaces([SLIDES[0], slide('next', 16.0501, 44.1001)]))).toEqual({ ok: false, why: 'close' });
+    expect(recapFit(recapPlaces([SLIDES[0], slide('far', 16.05 + (MIN_SPREAD * 2) / 111_000, 44.1)]))).toEqual({ ok: true });
   });
 
-  it('says why when the places cannot be told apart on a map', () => {
-    expect(recapFit([])).toEqual({ ok: false, why: 'none' });
-    const one = recapPlaces([SLIDES[0]]);
-    expect(recapFit(one)).toEqual({ ok: false, why: 'one' });
-    // the same point twice is one place
-    expect(recapFit(recapPlaces([SLIDES[0], slide('again', 16.05, 44.1, 1)]))).toEqual({ ok: false, why: 'one' });
-    // a few metres apart
-    const close = recapPlaces([SLIDES[0], slide('next', 16.0501, 44.1001, 1)]);
-    expect(recapFit(close)).toEqual({ ok: false, why: 'close' });
-    // past the threshold, a map
-    const apart = recapPlaces([SLIDES[0], slide('far', 16.05 + (MIN_SPREAD * 2) / 111_000, 44.1, 1)]);
-    expect(recapFit(apart).ok).toBe(true);
+  it('takes the scenes of up to six places, sharing a spot or not', () => {
+    expect(scenesFit(few)).toEqual({ ok: true });
+    expect(scenesFit(recapPlaces([SLIDES[0], again]))).toEqual({ ok: true });
+    expect(scenesFit(many)).toEqual({ ok: false, why: 'many' });
+    expect(scenesFit([])).toEqual({ ok: false, why: 'none' });
+  });
+
+  it('keeps the map, without them, of a video that has grown past six', () => {
+    expect(mapKind(few, {})).toBe('map');
+    expect(mapKind(few, { scenes: true })).toBe('scenes');
+    expect(mapKind(many, { scenes: true })).toBe('map');
+    expect(mapKind(recapPlaces([SLIDES[0], again]), {})).toBeNull();
+    expect(mapKind(recapPlaces([SLIDES[0], again]), { scenes: true })).toBe('scenes');
   });
 });
 
 describe('the options', () => {
-  it('reads what a draft keeps, anything unknown as the default', () => {
-    expect(mapOptions()).toEqual({ background: 'satellite', line: false, signature: false, mark: false });
-    expect(mapOptions({ background: 'map', line: true, signature: 'yes', mark: true })).toEqual({ background: 'map', line: true, signature: false, mark: true });
-    expect(mapOptions({ background: 'mars' }).background).toBe('satellite');
-  });
-
-  it('draws the line only when asked, through the places in the video\'s order', () => {
-    const places = recapPlaces(SLIDES);
-    const fit = recapFit(places);
-    expect(recapPlate(fit, places, {}).elements.some((one) => one.kind === 'line')).toBe(false);
-    const line = recapPlate(fit, places, { line: true }).elements.find((one) => one.kind === 'line');
-    expect(line).toMatchObject({ line: 'dashed', of: 'map' });
-    expect(line.points).toEqual(places.map((one) => [one.lon, one.lat]));
-  });
-
-  it('is a page of pins and the credit, with no title and no north arrow: it is always north up', () => {
-    const places = recapPlaces(SLIDES);
-    const plate = recapPlate(recapFit(places), places, { background: 'map' });
-    expect(plate.elements.map((one) => one.kind)).toEqual(['map', 'label', 'label', 'label', 'credits']);
-    expect(plate.elements.some((one) => one.kind === 'text' || one.kind === 'north')).toBe(false);
-    expect(recapFit(places).view.bearing).toBe(0);
-    expect(plate.elements[0].basemap).toBe('osm');
-    const pins = plate.elements.filter((one) => one.kind === 'label');
-    expect(pins.map((one) => [one.id, one.fill, one.style])).toEqual([
-      ['pin-3', '#69f0ae', 'number'], ['pin-2', '#ff5252', 'number'], ['pin-1', '#40c4ff', 'number'],
-    ]);
-    // the number reads on its colour: dark on a light one
-    expect(pins[0].colour).toBe('#14171c');
-    expect(pins[1].colour).toBe('#ffffff');
-    expect(recapCredit(plate, PROVIDERS)).toBe('© OpenStreetMap contributors, openstreetmap.org/copyright');
+  it('reads what a draft keeps, anything unknown as the default, one from before the scenes without them', () => {
+    expect(mapOptions()).toEqual({ background: 'satellite', scenes: false, line: false, signature: false, mark: false });
+    expect(mapOptions({ background: 'map', line: true, signature: 'yes', mark: true })).toEqual({ background: 'map', scenes: false, line: true, signature: false, mark: true });
+    expect(mapOptions({ background: 'mars', scenes: true })).toMatchObject({ background: 'satellite', scenes: true });
   });
 
   it('puts the scale in the bottom left corner, or the right one when the signature takes the left', () => {
@@ -136,14 +124,6 @@ describe('the options', () => {
     expect(scaleCorner({ logo: null, text: { anchor: 'bl' } })).toBe('br');
     // a signature split over both bottom corners leaves the scale where it was
     expect(scaleCorner({ logo: { anchor: 'bl' }, text: { anchor: 'br' } })).toBe('bl');
-    const view = recapFit(recapPlaces(SLIDES)).view;
-    const left = scalePlace(view, 'bl');
-    const right = scalePlace(view, 'br');
-    expect(left.x).toBe(SIG_MARGIN);
-    expect(right.x + right.length).toBeCloseTo(MAP_WIDTH - SIG_MARGIN, 6);
-    // on the credit's row on the left, above the credit's strip on the right
-    expect(left.y).toBe(MAP_HEIGHT - SIG_MARGIN);
-    expect(right.y).toBeLessThan(left.y - 30);
   });
 
   it('signs with what the analyst has, as their default proof style sets it, the mark in the top right corner', () => {
@@ -160,124 +140,151 @@ describe('the options', () => {
   });
 });
 
-describe('the ground', () => {
-  it('asks a dozen tiles or so for the preview and a bounded number for the full picture, covering the canvas', () => {
-    const fit = recapFit(recapPlaces(SLIDES));
-    const small = groundTiles(fit.view, PREVIEW_WIDTH, PREVIEW_HEIGHT);
-    const full = groundTiles(fit.view, MAP_WIDTH, MAP_HEIGHT);
-    expect(small.tiles.length).toBeLessThanOrEqual(16);
-    expect(full.tiles.length).toBeLessThanOrEqual(80);
-    expect(full.zoom).toBeGreaterThan(small.zoom);
-    for (const { tiles } of [small, full]) {
-      const right = Math.max(...tiles.map((t) => t.left + t.size));
-      const bottom = Math.max(...tiles.map((t) => t.top + t.size));
-      expect(Math.min(...tiles.map((t) => t.left))).toBeLessThanOrEqual(0);
-      expect(Math.min(...tiles.map((t) => t.top))).toBeLessThanOrEqual(0);
-      expect(right).toBeGreaterThanOrEqual(tiles === small.tiles ? PREVIEW_WIDTH : MAP_WIDTH);
-      expect(bottom).toBeGreaterThanOrEqual(tiles === small.tiles ? PREVIEW_HEIGHT : MAP_HEIGHT);
+describe('the credit', () => {
+  it('names the ground\'s sources, and the towns\' when the map names one', () => {
+    expect(recapCredit({ background: 'map' }, PROVIDERS)).toBe(PROVIDERS[1].attribution);
+    expect(recapCredit({}, PROVIDERS, TOWNS.attribution)).toBe(`${PROVIDERS[0].attribution} · Towns © GeoNames (CC BY 4.0)`);
+    // a catalogue not read yet still says there is a credit
+    expect(recapCredit({}, [])).toBe('Imagery credits');
+  });
+
+  it('is always printed, whole, the towns credited only when one is named', async () => {
+    expect((await draw()).words).toContain(PROVIDERS[0].attribution);
+    expect((await draw({ background: 'map' })).words).toContain(PROVIDERS[1].attribution);
+    const named = await draw({}, { towns: TOWNS });
+    expect(named.words).toContain('Al Hazm');
+    expect(named.words.join(' ')).toContain('© GeoNames (CC BY 4.0)');
+    const away = await draw({}, { towns: { ...TOWNS, towns: [{ ...TOWNS.towns[0], lat: 40 }] } });
+    expect(away.words.join(' ')).not.toContain('GeoNames');
+    // the street map names its own
+    expect((await draw({ background: 'map' }, { towns: TOWNS })).words.join(' ')).not.toMatch(/Al Hazm|GeoNames/);
+  });
+
+  it('breaks between its parts when it is long, inside the page', () => {
+    const measure = (text) => text.length * 9;
+    const one = creditLines('Esri, Vantor', measure);
+    expect(one.lines).toEqual(['Esri, Vantor']);
+    const two = creditLines(`${'a'.repeat(80)} · ${'b'.repeat(60)}`, measure);
+    expect(two.lines).toEqual(['a'.repeat(80), 'b'.repeat(60)]);
+    for (const { box } of [one, two]) {
+      expect(box.x).toBeGreaterThan(0);
+      expect(box.x + box.w).toBe(MAP_WIDTH - SIG_MARGIN);
+      expect(box.y + box.h).toBeLessThanOrEqual(MAP_HEIGHT);
     }
   });
 });
 
+describe('the towns', () => {
+  it('are asked of the app\'s own gazetteer for the ground round the places', async () => {
+    const get = vi.fn(async () => TOWNS);
+    expect(await recapTowns(PLACES, get)).toEqual(TOWNS);
+    const url = new URL(get.mock.calls[0][0], 'http://app');
+    expect(url.pathname).toBe('/api/geo/towns');
+    const [west, south, east, north] = ['west', 'south', 'east', 'north'].map((side) => Number(url.searchParams.get(side)));
+    expect(west < 44.1 - 1.9 && east > 44.55 + 1.9 && south < 15.92 - 1.9 && north > 16.21 + 1.9).toBe(true);
+    expect(await recapTowns([], get)).toEqual({ towns: [], attribution: null });
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(await recapTowns(PLACES, async () => null)).toEqual({ towns: [], attribution: null });
+  });
+
+  it('are looked for the short way round the 180th meridian', () => {
+    const box = townsBox(recapPlaces([slide('a', -16.8, 179.9), slide('b', -16.9, -179.9)]));
+    expect(box.west).toBeGreaterThan(170);
+    expect(box.east).toBeLessThan(-170);
+    expect(townsBox(recapPlaces([slide('a', 0, -100), slide('b', 0, 10), slide('c', 0, 130)]))).toMatchObject({ west: -180, east: 180 });
+  });
+});
+
 describe('the picture', () => {
-  it('is drawn offline on a plain ground until tiles are asked for', async () => {
-    const { made, makeCanvas } = recorder();
-    const places = recapPlaces(SLIDES);
-    const drawn = await drawRecapMap(places, recapFit(places), {}, { providers: PROVIDERS, makeCanvas });
-    expect(drawn.asked).toBe(0);
-    const [ground, page] = made;
-    expect(ground.calls.filter((c) => c.op === 'drawImage')).toHaveLength(0);
-    // the numbers, the credit and the scale's length: no title, no north
-    expect(texts(page)).toEqual(['3', '2', '1', PROVIDERS[0].attribution, expect.stringMatching(/^\d+ k?m$/)]);
+  it('is drawn offline on a plain ground until tiles are asked for, nothing looked up either', async () => {
+    const hasTile = vi.fn();
+    const { asked, made, words } = await draw({}, { hasTile });
+    expect(asked).toBe(0);
+    expect(hasTile).not.toHaveBeenCalled();
+    expect(made.flatMap((one) => one.calls).filter((c) => c.op === 'drawImage')).toHaveLength(1);
+    // the numbers, their times, the scale's length and the credit: no title, no north
+    expect(words.sort()).toEqual(['1', '2', '3', '0:05–0:07 +1', '1:00', '5 km', PROVIDERS[0].attribution].sort());
   });
 
-  it('draws the scale small, a thin line and its length over it, haloed rather than boxed', async () => {
-    const { made, makeCanvas } = recorder();
-    const places = recapPlaces(SLIDES);
-    const fit = recapFit(places);
-    await drawRecapMap(places, fit, {}, { providers: PROVIDERS, makeCanvas });
-    const page = made[1];
-    const scale = scalePlace(fit.view, 'bl');
-    expect(scale.length).toBeGreaterThan(SCALE_BAR.most / 3);
-    expect(scale.length).toBeLessThanOrEqual(SCALE_BAR.most);
-    expect(scale.length).toBeLessThan(MAP_WIDTH * 0.12);
-    // its length written once, small, and haloed: stroked under, then filled
-    const said = page.calls.filter((c) => ['fillText', 'strokeText'].includes(c.op) && c.args[0] === scale.label);
-    expect(said.map((c) => c.op)).toEqual(['strokeText', 'fillText']);
-    expect(said[1].args[2]).toBeGreaterThan(MAP_HEIGHT - 60);
-    // no box under it: nothing is filled over the corner it stands in
-    const corner = { x: scale.x - 10, y: scale.y - 50, w: scale.length + 20, h: 60 };
-    const boxes = page.calls.filter((c) => c.op === 'fillRect').map(({ args: [x, y, w, h] }) => ({ x, y, w, h }));
-    const covers = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-    expect(boxes.filter((box) => box.w < MAP_WIDTH && covers(box, corner))).toEqual([]);
-    // white over imagery, dark over the plain map
-    const ink = (calls) => calls.filter((c) => c.op === 'fillText' && c.args[0] === scale.label)[0].fill;
-    expect(ink(page.calls)).toBe('#ffffff');
-    const plain = recorder();
-    await drawRecapMap(places, fit, { background: 'map' }, { providers: PROVIDERS, makeCanvas: plain.makeCanvas });
-    expect(ink(plain.made[1].calls)).toBe('#15181e');
+  it('draws every place\'s dot in one colour', async () => {
+    const { page } = await draw();
+    const arcs = page.calls.filter((c, i) => c.op === 'arc' && page.calls[i + 1]?.op === 'fill').length;
+    expect(arcs).toBe(PLACES.length * 3); // a dark hair, the white ring, the red spot
+    const inks = page.calls.filter((c) => c.op === 'fill').map((c) => c.fill);
+    expect(inks.filter((one) => one === '#e8352b')).toHaveLength(PLACES.length);
   });
 
-  it('seats the signature a proof\'s margin above the credit\'s strip', async () => {
-    const { made, makeCanvas } = recorder();
-    const places = recapPlaces(SLIDES);
-    const fit = recapFit(places);
-    await drawRecapMap(places, fit, { signature: true }, { providers: PROVIDERS, handle: '@desk', makeCanvas });
-    const plate = recapPlate(fit, places, {});
-    const credits = plate.elements.find((one) => one.kind === 'credits');
-    const perMm = MAP_WIDTH / plate.page.size[0];
-    const stripTop = credits.box[1] * perMm;
-    // the strip is one line of the credit, at the foot of the picture
-    expect(MAP_HEIGHT - stripTop).toBeGreaterThan(20);
-    expect(MAP_HEIGHT - stripTop).toBeLessThan(40);
-    const handle = made[1].calls.find((c) => c.op === 'fillText' && c.args[0] === '@desk');
-    expect(handle.args[2] + SIG_TEXT_SIZE * 1.2).toBeCloseTo(stripTop - SIG_MARGIN, 6);
+  it('seats the signature a proof\'s margin above the credit, and the mark in its corner', async () => {
+    const { page, words, plan } = await draw({ signature: true, mark: true }, { handle: '@desk' });
+    expect(words).toContain('@desk');
+    const handle = page.calls.find((c) => c.op === 'fillText' && c.args[0] === '@desk');
+    const credit = page.calls.find((c) => c.op === 'fillText' && c.args[0] === PROVIDERS[0].attribution);
+    expect(handle.args[2] + SIG_TEXT_SIZE * 1.2).toBeLessThan(credit.args[2] - 16);
+    const measure = (text) => text.length * 20;
+    const boxes = signBoxes(signing({ signature: true, mark: true }, { handle: '@desk' }), { handle: '@desk', measure, foot: 30 });
+    expect(boxes.mark.y).toBeLessThan(60);
+    for (const label of plan.labels) for (const box of [boxes.handle, boxes.mark]) expect(overlaps(label.box, box)).toBe(false);
   });
 
-  it('lays the background\'s tiles, a few at a time, and says how many did not come', async () => {
-    const { makeCanvas } = recorder();
-    const places = recapPlaces(SLIDES);
-    let open = 0;
-    let most = 0;
-    const loadTile = vi.fn(async (provider, tile) => {
-      open += 1;
-      most = Math.max(most, open);
-      await Promise.resolve();
-      open -= 1;
-      return tile.x % 2 ? null : { width: 256, height: 256, close() {} };
-    });
-    const drawn = await drawRecapMap(places, recapFit(places), { background: 'map' }, {
-      providers: PROVIDERS, loadTile, makeCanvas, width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT,
-    });
+  it('draws the line only when asked', async () => {
+    const dashed = ({ page }) => page.calls.some((c) => c.op === 'setLineDash' && c.args[0].length);
+    expect(dashed(await draw())).toBe(false);
+    expect(dashed(await draw({ line: true }))).toBe(true);
+  });
+
+  it('has a loupe for places the map cannot tell apart, on tiles no deeper than the imagery', async () => {
+    const tight = recapPlaces([slide('a', 16.05, 44.1), slide('b', 16.0506, 44.1006), slide('far', 16.07, 44.13)]);
+    const loadTile = vi.fn(async () => ({ close() {} }));
+    const hasTile = vi.fn(async (provider, { z }) => z <= 17);
+    const { plan, missing } = await draw({}, { loadTile, hasTile }, tight);
+    expect(plan.loupes).toHaveLength(1);
+    expect(missing).toBe(0);
+    expect(hasTile).toHaveBeenCalled();
+    const zooms = loadTile.mock.calls.map(([, tile]) => tile.z);
+    expect(Math.max(...zooms)).toBe(17);
+    expect(new Set(zooms).size).toBeGreaterThan(1);
+  });
+
+  it('says how many tiles did not come', async () => {
+    const loadTile = vi.fn(async (provider, tile) => (tile.x % 2 ? null : { close() {} }));
+    const drawn = await draw({ background: 'map' }, { loadTile, width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT });
     expect(loadTile).toHaveBeenCalledTimes(drawn.asked);
-    expect(new Set(loadTile.mock.calls.map(([provider]) => provider))).toEqual(new Set(['osm']));
-    expect(most).toBeLessThanOrEqual(5);
     expect(drawn.missing).toBe(loadTile.mock.calls.filter(([, tile]) => tile.x % 2).length);
+  });
+
+  it('puts each scene\'s picture round the map, a place without one keeping its pin', async () => {
+    const loadPicture = vi.fn(async (place) => {
+      if (place.number === 2) throw new Error('gone');
+      return { width: 1280, height: 720, of: place.name };
+    });
+    const { plan, page } = await draw({ scenes: true }, { loadPicture });
+    expect(plan.kind).toBe('scenes');
+    expect(plan.pictures.map((one) => one.number).sort()).toEqual([1, 3]);
+    expect(plan.labels.map((one) => one.number)).toEqual(['2']);
+    expect(page.calls.filter((c) => c.op === 'drawImage' && c.args[0]?.of).map((c) => c.args[0].of).sort()).toEqual(['bridge', 'village']);
+    // the map alone reads none
+    loadPicture.mockClear();
+    expect((await draw({}, { loadPicture })).plan.kind).toBe('map');
+    expect(loadPicture).not.toHaveBeenCalled();
+  });
+
+  it('says where in the world it is from the outlines the app carries', async () => {
+    expect((await draw({}, { world: undefined })).words).toContain('Yemen');
   });
 
   it('is a 1600 by 900 JPEG under Bluesky\'s picture size, the quality lowered as needed', async () => {
     const { made, makeCanvas } = recorder({ sizes: (q) => (q > 0.8 ? 1_400_000 : 700_000) });
-    const places = recapPlaces(SLIDES);
-    const { blob } = await buildRecapMap(places, recapFit(places), {}, { providers: PROVIDERS, makeCanvas });
-    expect([made[1].width, made[1].height]).toEqual([MAP_WIDTH, MAP_HEIGHT]);
+    const { blob } = await buildRecapMap(PLACES, {}, { providers: PROVIDERS, world: null, makeCanvas });
+    expect([made.at(-1).width, made.at(-1).height]).toEqual([MAP_WIDTH, MAP_HEIGHT]);
     expect(blob.type).toBe('image/jpeg');
     expect(blob.size).toBeLessThanOrEqual(MAP_MAX_BYTES);
   });
 
   it('gives a small preview with a URL to show and let go', async () => {
     const { made, makeCanvas } = recorder();
-    const places = recapPlaces(SLIDES);
-    const shown = await recapMapPreview(places, recapFit(places), {}, { makeCanvas });
-    expect([made[1].width, made[1].height]).toEqual([PREVIEW_WIDTH, PREVIEW_HEIGHT]);
+    const shown = await recapMapPreview(PLACES, {}, { world: null, makeCanvas });
+    expect([made.at(-1).width, made.at(-1).height]).toEqual([PREVIEW_WIDTH, PREVIEW_HEIGHT]);
     expect(shown.url).toMatch(/^blob:/);
     shown.revoke();
-  });
-
-  it('writes the handle beside the pins when signed, and the line when asked', async () => {
-    const { made, makeCanvas } = recorder();
-    const places = recapPlaces(SLIDES);
-    await drawRecapMap(places, recapFit(places), { signature: true, line: true }, { providers: PROVIDERS, handle: '@desk', makeCanvas });
-    expect(texts(made[1])).toContain('@desk');
-    expect(made[1].calls.some((c) => c.op === 'setLineDash' && c.args[0].length)).toBe(true);
   });
 });

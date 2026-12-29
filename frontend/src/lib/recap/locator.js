@@ -1,0 +1,165 @@
+/**
+ * Where in the world the recap map is: its country drawn among its neighbours, the spot
+ * marked, its name under it. The world is Map plate's bundled one (`lib/plate/world.json`,
+ * Natural Earth), seen from above the country as Map plate's globe is
+ * (`lib/plate/globe2d.js`) but close enough for the country to fill the box, so no tile
+ * and no network are needed and no country is cut by the 180th meridian.
+ *
+ * A disputed area is drawn apart, in no country's colour, as on that globe.
+ */
+import { areaAt, orthographic, ringsOf } from '../plate/globe2d.js';
+
+const RAD = Math.PI / 180;
+/** The least and the most of the world a locator shows, as the half height of its box over the earth's radius. */
+const LEAST = Math.sin(5 * RAD);
+const MOST = Math.sin(40 * RAD);
+/** The most round islands far from any land, as in the Pacific: the whole face of the globe across the box. */
+const GLOBE = 0.8;
+/** How far from the spot a country's outline still frames it, in degrees: its far islands do not. */
+const REACH = 28;
+
+/** How far an outline goes, in degrees, to be known at a glance, as New Zealand and not New Caledonia. */
+const A_LAND = 6;
+const known = (ring) => {
+  const [lons, lats] = [ring.map(([lon]) => lon), ring.map(([, lat]) => lat)];
+  return Math.hypot(Math.max(...lons) - Math.min(...lons), Math.max(...lats) - Math.min(...lats)) >= A_LAND;
+};
+
+/** The world's name for a country where it differs from the case's (`engine/countries.py`). */
+const WORLD_NAMES = Object.freeze({
+  'Czechia': 'Czech Republic',
+  'DR Congo': 'Democratic Republic of the Congo',
+  'Timor-Leste': 'East Timor',
+  'French Southern Territories': 'French Southern and Antarctic Lands',
+  'China': "People's Republic of China",
+  'Bahamas': 'The Bahamas',
+  'Gambia': 'The Gambia',
+  'United States': 'United States of America',
+});
+const CASE_NAMES = Object.fromEntries(Object.entries(WORLD_NAMES).map(([own, world]) => [world, own]));
+
+const vector = ([lon, lat]) => [Math.cos(lat * RAD) * Math.cos(lon * RAD), Math.cos(lat * RAD) * Math.sin(lon * RAD), Math.sin(lat * RAD)];
+const lonLat = ([x, y, z]) => [Math.atan2(y, x) / RAD, Math.atan2(z, Math.hypot(x, y)) / RAD];
+/** The middle of some points on the sphere, whichever side of the 180th meridian each is. */
+export function between(points) {
+  const sum = points.map(vector).reduce((a, b) => a.map((value, i) => value + b[i]), [0, 0, 0]);
+  return lonLat(sum);
+}
+
+/** What stands `x` right and `y` down of a view centred on `lon0`, `lat0`, on a globe of radius 1. */
+function unproject(lat0, lon0, x, y) {
+  const up = -y;
+  const rho = Math.hypot(x, up);
+  if (rho < 1e-9) return [lon0, lat0];
+  const c = Math.asin(Math.min(1, rho));
+  const [sin0, cos0] = [Math.sin(lat0 * RAD), Math.cos(lat0 * RAD)];
+  const lat = Math.asin(Math.cos(c) * sin0 + (up * Math.sin(c) * cos0) / rho) / RAD;
+  const lon = lon0 + Math.atan2(x * Math.sin(c), rho * cos0 * Math.cos(c) - up * sin0 * Math.sin(c)) / RAD;
+  return [lon, lat];
+}
+
+/**
+ * The country a point stands in: the one it is said to be in, else the area of the
+ * world's outline it falls in. `{ name, area }`, either null when it is not known: a
+ * disputed area has an outline and no name of its own.
+ */
+export function countryOf(world, point, said = '') {
+  const area = areaAt(world, point.lon, point.lat);
+  const named = said ? world?.countries.find((one) => one.n === (WORLD_NAMES[said] ?? said)) ?? null : null;
+  const name = said || (area?.n ? CASE_NAMES[area.n] ?? area.n : null);
+  return { name: name || null, area: named ?? area };
+}
+
+/**
+ * What a locator shows for these places: `{ lat, lon, half, homes, names, spot }`, the
+ * view's middle, the half height of the world it shows, the countries picked out and
+ * their names, and the middle of the places. `aspect` is its box's width over its height.
+ */
+export function locatorRegion(world, places, { aspect = 1.25 } = {}) {
+  const spot = between(places.map((one) => [one.lon, one.lat]));
+  const found = places.map((one) => countryOf(world, one, one.country));
+  const homes = [...new Set(found.map((one) => one.area).filter(Boolean))];
+  const names = [...new Set(found.map((one) => one.name).filter(Boolean))];
+  const project = orthographic(spot[1], spot[0]);
+  const near = Math.sin(REACH * RAD);
+  const points = places.map((one) => project(one.lon, one.lat));
+  for (const home of homes) {
+    for (const ring of ringsOf(home, world.scale)) {
+      for (const [lon, lat] of ring) {
+        const at = project(lon, lat);
+        if (at[2] && Math.hypot(at[0], at[1]) <= near) points.push(at);
+      }
+    }
+  }
+  const xs = points.map(([x]) => x);
+  const ys = points.map(([, y]) => y);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const [lon, lat] = unproject(spot[1], spot[0], (x0 + x1) / 2, (y0 + y1) / 2);
+  let half = Math.min(MOST, Math.max(LEAST, ((y1 - y0) / 2) * 1.16, ((x1 - x0) / 2 / aspect) * 1.12));
+  // islands alone in the sea say nothing: wider until some land a reader knows stands well inside
+  const from = orthographic(lat, lon);
+  let shore = Infinity;
+  for (const area of world?.countries ?? []) {
+    for (const ring of ringsOf(area, world.scale)) {
+      if (!known(ring)) continue;
+      for (const [a, b] of ring) {
+        const [x, y, seen] = from(a, b);
+        if (seen) shore = Math.min(shore, Math.max(Math.abs(y), Math.abs(x) / aspect));
+      }
+    }
+  }
+  if (shore > half * 0.9) half = Math.min(GLOBE, shore * 1.9);
+  return { lat, lon, half, homes, names, spot };
+}
+
+/** Where a point of the ground lands in a locator's box, in the page's pixels. */
+export function locate(region, box, [lon, lat]) {
+  const [x, y] = orthographic(region.lat, region.lon)(lon, lat);
+  const per = box.h / 2 / region.half;
+  return [box.x + box.w / 2 + x * per, box.y + box.h / 2 + y * per];
+}
+
+/**
+ * The locator's ground in `box`: the sea, the land, the countries of the map picked
+ * out, the borders. `colours`: `sea`, `land`, `home`, `border`.
+ */
+export function drawLocatorGround(ctx, box, { world, region, colours }) {
+  const project = orthographic(region.lat, region.lon);
+  const per = box.h / 2 / region.half;
+  const [cx, cy] = [box.x + box.w / 2, box.y + box.h / 2];
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(box.x, box.y, box.w, box.h);
+  ctx.clip();
+  ctx.fillStyle = colours.sea;
+  ctx.fillRect(box.x, box.y, box.w, box.h);
+  ctx.lineJoin = 'round';
+  const trace = (area) => {
+    ctx.beginPath();
+    let seen = false;
+    for (const ring of ringsOf(area, world.scale)) {
+      let first = true;
+      for (const [lon, lat] of ring) {
+        const [x, y, front] = project(lon, lat);
+        seen = seen || front;
+        if (first) ctx.moveTo(cx + x * per, cy + y * per); else ctx.lineTo(cx + x * per, cy + y * per);
+        first = false;
+      }
+      ctx.closePath();
+    }
+    return seen;
+  };
+  const paint = (area) => {
+    if (!trace(area)) return;
+    ctx.fillStyle = region.homes.includes(area) ? colours.home : colours.land;
+    ctx.fill();
+    ctx.stroke();
+  };
+  ctx.strokeStyle = colours.border;
+  ctx.lineWidth = 1.5;
+  for (const country of world?.countries ?? []) paint(country);
+  ctx.setLineDash([3, 3]);
+  for (const area of world?.disputed ?? []) paint(area);
+  ctx.setLineDash([]);
+  ctx.restore();
+}

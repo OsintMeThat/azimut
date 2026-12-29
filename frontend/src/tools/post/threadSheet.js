@@ -11,7 +11,9 @@ import { loadImage } from '../../lib/composer.js';
 import { myLogoUrl } from '../../lib/myLogo.js';
 import { buildProofSheet } from '../../lib/proofSheet.js';
 import { defaultProofTemplate } from '../../lib/proofTemplates.js';
-import { buildRecapMap, loadAppTile, recapFit, recapPlaces } from '../../lib/recapMap.js';
+import { footageLoader } from '../../lib/recap/footage.js';
+import { loadType } from '../../lib/recap/type.js';
+import { buildRecapMap, hasAppTile, loadAppTile, mapKind, recapPlaces, recapTowns } from '../../lib/recapMap.js';
 import { prefs, templatesState } from '../../lib/state.svelte.js';
 
 /** Draw and file the sheet of `slides`, made from `video`. Answers its case path. */
@@ -40,9 +42,7 @@ export async function fileRecapMap(caseId, { video, blob }, { post = api.post } 
  * and their handle, and the imagery catalogue for its credit. The type is loaded first.
  */
 export async function recapSigning({ get = api.get, logo = () => loadImage(myLogoUrl()) } = {}) {
-  const fonts = globalThis.document?.fonts;
-  await Promise.all([fonts?.load?.('600 16px Inter'), fonts?.load?.('700 16px Inter')]);
-  const [providers, picture] = await Promise.all([get('/api/satellite/providers').catch(() => []), logo().catch(() => null)]);
+  const [providers, picture] = await Promise.all([get('/api/satellite/providers').catch(() => []), logo().catch(() => null), loadType()]);
   return {
     providers: Array.isArray(providers) ? providers : [],
     logo: picture,
@@ -53,18 +53,20 @@ export async function recapSigning({ get = api.get, logo = () => loadImage(myLog
 
 /**
  * Draw the recap map of `slides` whole with these `options` (`recapMap.mapOptions`), its
- * ground's tiles asked of the app, and file it as made from `video`. Answers its case
- * path. Throws when it cannot be drawn whole: no map for these places, or a tile that did
- * not come, which would leave a hole in the picture.
+ * ground's tiles asked of the app, its scenes' pictures read from the case, and file it as
+ * made from `video`. Answers its case path. Throws when it cannot be drawn whole: no map
+ * for these places, or a tile that did not come, which would leave a hole in the picture.
+ * A scene whose picture does not come keeps its place on the map, and towns that cannot be
+ * read are left out.
  */
 export async function makeRecapMap(caseId, { video, slides, options }, {
-  build = buildRecapMap, post = api.post, loadTile = loadAppTile, signing = recapSigning,
+  build = buildRecapMap, post = api.post, get = api.get, loadTile = loadAppTile, hasTile = hasAppTile, signing = recapSigning,
+  loadPicture = footageLoader(caseId, video),
 } = {}) {
   const places = recapPlaces(slides);
-  const fit = recapFit(places);
-  if (!fit.ok) throw new Error('these places have no map');
-  const signed = await signing();
-  const { blob, missing, asked } = await build(places, fit, options, { ...signed, loadTile });
+  if (!mapKind(places, options)) throw new Error('these places have no map');
+  const [signed, towns] = await Promise.all([signing(), recapTowns(places, get).catch(() => null)]);
+  const { blob, missing, asked } = await build(places, options, { ...signed, towns, loadPicture, loadTile, hasTile });
   if (missing) throw new Error(`${missing} of its ${asked} tiles did not load`);
   return fileRecapMap(caseId, { video, blob }, { post });
 }

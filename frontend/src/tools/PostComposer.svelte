@@ -25,7 +25,7 @@
   import { videoName } from '../lib/proofScene.js';
   import { fileThreadSheet, makeRecapMap } from './post/threadSheet.js';
   import RecapMap from './post/RecapMap.svelte';
-  import { BACKGROUND_NAMES, mapOptions, recapFit, recapPlaces } from '../lib/recapMap.js';
+  import { BACKGROUND_NAMES, mapKind, mapOptions, recapPlaces } from '../lib/recapMap.js';
   import { defaultProofTemplate } from '../lib/proofTemplates.js';
   import { postLabel, THREAD_MIN } from './post/postHome.js';
   import { movedNames } from './post/moved.js';
@@ -607,10 +607,10 @@
       video, order: layout.order, texts: { video: layout.video, place: layout.place }, first: null, extra: [],
       sheet: null, clip: null, link: false, slides: null, left: [], seconds: null, facts: {}, cut: 0, sheetState: '',
       // the recap's picture: the proofs sheet, as every thread had before, or the places
-      // on a map (`lib/recapMap.js`), its choices, and the file made when the thread last
-      // needed its picture with the choices it was made for (`mapFor`). `mapLive` is
-      // whether its tiles may be asked for, never saved: the analyst pressed for the map.
-      // `mapState` is 'making' while the map is drawn and filed.
+      // on a map (`lib/recapMap.js`), its choices (a picture of each scene among them), and
+      // the file made when the thread last needed its picture with the choices it was made
+      // for (`mapFor`). `mapLive` is whether its tiles may be asked for, never saved: the
+      // analyst pressed for the map. `mapState` is 'making' while the map is drawn and filed.
       recap: 'sheet', map: null, mapFor: null, mapOptions: mapOptions(), mapLive: false, mapState: '',
       // the recap and the video's text each order was left with in this post, by its
       // key, and the words of each post the analyst rewrote, kept through an order that
@@ -695,7 +695,7 @@
     }
     Object.assign(thread, read);
     // the places on a map when they stand far enough apart, signed as the analyst's proofs are
-    thread.recap = recapFit(recapPlaces(read.slides)).ok ? 'map' : 'sheet';
+    thread.recap = mapKind(recapPlaces(read.slides), {}) ? 'map' : 'sheet';
     const style = defaultProofTemplate(templatesState.proof, prefs.proofTemplate)?.data ?? null;
     thread.mapOptions = mapOptions({ signature: !!(style?.signature || style?.signatureText), mark: !!style?.azimutMark });
     source = videoLink(mediaByPath.get(video));
@@ -703,11 +703,14 @@
     await Promise.all([fileSheetIfShown(), readPlaceFacts()]);
   }
 
-  /** The recap's picture: the map or the proofs sheet. Picking the map asks for its tiles. */
+  /** The recap's picture: the `map`, the map with its `scenes`, or the proofs `sheet`. Picking a map asks for its tiles. */
   function setRecap(kind) {
     if (!thread) return;
-    thread.recap = kind === 'map' ? 'map' : 'sheet';
-    if (thread.recap === 'map') thread.mapLive = true;
+    thread.recap = kind === 'sheet' ? 'sheet' : 'map';
+    if (thread.recap === 'map') {
+      thread.mapOptions = mapOptions({ ...thread.mapOptions, scenes: kind === 'scenes' });
+      thread.mapLive = true;
+    }
     layoutThread();
     fileSheetIfShown();
   }
@@ -721,7 +724,7 @@
   // The recap carries the map and none made matches its choices: it is made when the
   // thread needs its picture (Publish, the hand-off, Copy, Download), never on a choice.
   const mapPending = $derived(!!thread?.slides && hasRecap(thread.order) && thread.recap === 'map'
-    && recapFit(recapPlaces(thread.slides)).ok && !madeMap());
+    && !!mapKind(recapPlaces(thread.slides), thread.mapOptions) && !madeMap());
 
   /** A choice of the map changed: the recap carries the map made for it, or waits for one. Nothing is filed. */
   function setMapOptions(patch) {
@@ -786,7 +789,7 @@
       'Recap map not made',
       `Video: ${thread?.video ?? ''}`,
       `Places: ${recapPlaces(thread?.slides ?? []).length}`,
-      `Background: ${BACKGROUND_NAMES[options.background]}${options.line ? ', line' : ''}${options.signature ? ', signature' : ''}${options.mark ? ', Azimut mark' : ''}`,
+      `Background: ${BACKGROUND_NAMES[options.background]}${options.scenes ? ', with scenes' : ''}${options.line ? ', line' : ''}${options.signature ? ', signature' : ''}${options.mark ? ', Azimut mark' : ''}`,
       `Error: ${error?.message ?? String(error)}`,
     ].join('\n');
     toast(stopped, 'warn', 12000, { label: 'Copy report', onClick: () => copyText(report, { said: 'Report copied' }) });
@@ -3138,7 +3141,8 @@
           <!-- the video, its places, the order, and what goes when the video is too long -->
           <div class="field">
             {#snippet recapPicture()}
-              <RecapMap slides={thread.slides} recap={thread.recap} options={thread.mapOptions} live={thread.mapLive}
+              <RecapMap caseId={caseState.current?.id ?? ''} video={thread.video} slides={thread.slides}
+                recap={thread.recap} options={thread.mapOptions} live={thread.mapLive}
                 onrecap={setRecap} onoptions={setMapOptions} onlive={() => (thread.mapLive = true)}
                 onpreview={(url) => (recapShown = url)} />
             {/snippet}

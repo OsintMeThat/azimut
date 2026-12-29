@@ -30,25 +30,26 @@ describe('filing a recap picture', () => {
 });
 
 describe('making the recap map', () => {
-  const slide = (name, lat, lon) => ({ name, title: name, row: { color: 'var(--anno-1)', points: [{ lat, lon }] } });
+  const slide = (name, lat, lon) => ({ name, title: name, row: { points: [{ lat, lon }] } });
   const SLIDES = [slide('bridge', 16.05, 44.1), slide('gate', 16.21, 44.32)];
   const OPTIONS = { background: 'map', line: true, signature: false, mark: false };
   const signed = { providers: [{ id: 'osm', attribution: 'OSM' }], logo: null, style: null, handle: '@desk' };
   const blob = new Blob(['map'], { type: 'image/jpeg' });
+  const towns = { towns: [{ name: 'Al Hazm', lat: 16.1, lon: 44.7, country: 'Yemen', population: 30_000 }], attribution: 'GeoNames' };
+  const get = async () => towns;
 
-  it('draws it whole for the choices asked, its tiles from the app, and files it made from the video', async () => {
+  it('draws it whole for the choices asked, its tiles, towns and footage from the app, and files it made from the video', async () => {
     const build = vi.fn(async () => ({ blob, missing: 0, asked: 12 }));
     const post = vi.fn(async () => ({ path: 'media/convoy recap map.jpg' }));
-    const loadTile = vi.fn();
+    const [loadTile, hasTile, loadPicture] = [vi.fn(), vi.fn(), vi.fn()];
     const path = await makeRecapMap('case-1', { video: 'media/convoy.mp4', slides: SLIDES, options: OPTIONS }, {
-      build, post, loadTile, signing: async () => signed,
+      build, post, get, loadTile, hasTile, loadPicture, signing: async () => signed,
     });
     expect(path).toBe('media/convoy recap map.jpg');
-    const [places, fit, options, deps] = build.mock.calls[0];
+    const [places, options, deps] = build.mock.calls[0];
     expect(places.map((one) => [one.number, one.name])).toEqual([[1, 'bridge'], [2, 'gate']]);
-    expect(fit.ok).toBe(true);
     expect(options).toBe(OPTIONS);
-    expect(deps).toEqual({ ...signed, loadTile });
+    expect(deps).toEqual({ ...signed, towns, loadTile, hasTile, loadPicture });
     expect(sent(post)).toMatchObject({ path: '/api/cases/case-1/scenes/map', video: 'media/convoy.mp4' });
   });
 
@@ -56,14 +57,24 @@ describe('making the recap map', () => {
     const post = vi.fn(async () => ({ path: 'x' }));
     const holed = vi.fn(async () => ({ blob, missing: 3, asked: 40 }));
     await expect(makeRecapMap('case-1', { video: 'media/convoy.mp4', slides: SLIDES, options: OPTIONS }, {
-      build: holed, post, signing: async () => signed,
+      build: holed, post, get, signing: async () => signed,
     })).rejects.toThrow('3 of its 40 tiles did not load');
     const build = vi.fn();
     await expect(makeRecapMap('case-1', { video: 'media/convoy.mp4', slides: SLIDES.slice(0, 1), options: OPTIONS }, {
-      build, post, signing: async () => signed,
+      build, post, get, signing: async () => signed,
     })).rejects.toThrow('these places have no map');
     expect(build).not.toHaveBeenCalled();
     expect(post).not.toHaveBeenCalled();
+  });
+
+  it('is made without the towns when they cannot be read, and with its scenes for places on one spot', async () => {
+    const build = vi.fn(async () => ({ blob, missing: 0, asked: 12 }));
+    const post = vi.fn(async () => ({ path: 'media/convoy recap map.jpg' }));
+    const deps = { build, post, get: async () => { throw new Error('404'); }, signing: async () => signed };
+    const spot = { video: 'media/convoy.mp4', slides: [SLIDES[0], slide('again', 16.05, 44.1)] };
+    await makeRecapMap('case-1', { ...spot, options: { ...OPTIONS, scenes: true } }, deps);
+    expect(build.mock.calls[0][2].towns).toBeNull();
+    await expect(makeRecapMap('case-1', { ...spot, options: OPTIONS }, deps)).rejects.toThrow('these places have no map');
   });
 
   it('signs as the analyst\'s default proof style does, with what can be read', async () => {

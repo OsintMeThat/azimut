@@ -6859,34 +6859,65 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
   recap and the video's post take the order's own start, or for Your order the words
   they had in it. The mention and the Source
   field (the video's link) are the only fields; the places bring theirs. **No picture
-  prints a title**: the sheet and the map show numbers (the sheet its times too), and
-  `#scenes` is their legend. The contact sheet is drawn in the browser from the places'
+  prints a title**: the sheet and the map show numbers and times, and `#scenes` is
+  their legend. The contact sheet is drawn in the browser from the places'
   saved pictures, 1600 × 900, numbered as `#scenes` numbers the places, and filed in
   Media as made from the video (`POST /cases/{id}/scenes/sheet`; the same picture is
   one file). A thread holds 21 posts and says how many places it leaves out, and the
   kind's default template gives its order and words.
-- **The recap picture.** While the thread has a recap, **Recap picture** picks **Map** or **Proofs
-  sheet**. Map is the default when the places stand apart: two places or more, more than
-  30 m apart; else the sheet stays, and the column says *These places are too close
-  together for a map, so the recap shows the proofs sheet.* The map (`lib/recapMap.js`)
-  is 1600 × 900, framed by itself on every place, each a numbered pin in the number and
-  the colour `#scenes` and the strip give it, with a small scale bar (a thin line and its
-  length, haloed rather than boxed, in the bottom left corner) and the imagery's credit,
-  always, and no title. It has no north arrow: it is always north up. It is drawn as Map plate draws a page
-  (`lib/plate/draw.js` `drawPage`, its credits from `lib/plate/credits.js`), the ground
-  laid from the app's tiles (`/api/tiles`, five at a time). Its choices, each redrawn at
-  once on a small preview (480 × 270, a dozen tiles or so): **Background**, Satellite
-  (Esri World Imagery, the app's default basemap) or Map (OpenStreetMap); **Line in
-  video order**, a dashed line from place to place, off by default; **Signature** and
-  **Azimut mark**, on when the analyst's default proof style carries them: the signature
-  where that style puts it, a proof's margin above the credit (the scale moves to the
-  bottom right corner when it takes the bottom left), the mark small in the top right
-  corner; the signature needs a logo or a handle, and says to set them in Settings →
-  Publishing.
+- **The recap picture.** While the thread has a recap, **Recap picture** picks **Map**,
+  **With scenes** or **Proofs sheet**. Map is the default when the places stand apart: two
+  places or more, more than 30 m apart; else the sheet stays, and the column says *These
+  places are too close together for a map, so the recap shows the proofs sheet.* The map
+  (`lib/recapMap.js`) is 1600 × 900, always north up, with no title.
+  - **The places.** Every place is one small red dot on its exact spot, whatever its
+    scene's colour, and beside it a label: the number `#scenes` gives it on a white slip,
+    then its time in the video (`0:18–0:49`, `+1` for a further moment, no time for the
+    whole video). The number always stands next to its dot, so a label on the left reads
+    time first. No label covers another, a dot, the scale, the credit or the signature:
+    one with no room beside its dot stands off on a thin leader (`recap/labels.js`).
+  - **The loupe.** Places less than 56 pixels apart are a group: the map outlines their
+    spot with their numbers, and a loupe in a free corner shows them apart on its own
+    closer ground, with its own scale, tied to the outline by two lines. Any place its
+    ground reaches is in it. Two loupes at most, for the fullest groups; the places of a
+    further group keep their labels on the map, on leaders. No loupe where it would show
+    less than 1.4 zooms more, as where the imagery ends: how deep it goes there is
+    looked up first (`/api/tiles/…?climb=false`), and no ground is drawn from tiles
+    magnified past it.
+  - **Where it is.** A locator in a free corner: the country among its neighbours from
+    Map plate's bundled outlines (`lib/plate/world.json`), its name, and the spot, or the
+    map's own outline when that is large enough to draw. Round islands it widens until
+    some land shows, and a disputed area is drawn in no country's colour. The country is
+    the one the case holds for the place, else the nearest town's. On satellite, up to
+    five towns are named; a map that holds none points at the nearest one past its edge,
+    with how far it is from the places (*Al Hazm 49 km*, up to 150 km). They come from
+    the app's own gazetteer (`GET /api/geo/towns`), written as an English map does, and
+    are credited when one is named. The Map ground names its own.
+  - **The ground** is calmed so the marks stand out: imagery held between two
+    brightnesses, OpenStreetMap paled (`recap/ground.js`). The credit is always printed,
+    small and haloed, at the bottom right.
+  - **With scenes** is the same map as the whole ground with a picture of each place round
+    it, tied to its dot, its number and time over it, for up to six places; past six it is
+    disabled and its title says how many the video has. It takes places that share a spot
+    too. The picture is the raw footage: the first panel of the proof cut from the video,
+    a single frame before a collage (`footage` in `GET /scenes`), else the video's frame
+    at the place's first moment. They all take one shape, the footage's, between 4:5 and
+    16:9. A place with no picture keeps its dot and its label.
+  - **Its choices**, each redrawn at once on a small preview (480 × 270, a dozen tiles or
+    so): **Background**, Satellite (Esri World Imagery, the app's default basemap) or Map
+    (OpenStreetMap); **Line in video order**, a dashed line from place to place, off by
+    default; **Signature** and **Azimut mark**, on when the analyst's default proof style
+    carries them: the signature where that style puts it, a proof's margin above the
+    credit (the scale moves to the bottom right corner when it takes the bottom left),
+    the mark small in the top right corner; the signature needs a logo or a handle, and
+    says to set them in Settings → Publishing.
+
+  It is laid out as plain data first (`recap/layout.js`, `recap/scenes.js`), then drawn
+  from that plan (`recap/draw.js`), its tiles asked five at a time.
   **Local first**: the preview is drawn on a plain ground, no tile asked, until the
-  analyst presses **Show the map**, picks Map or picks a ground, or a press makes the
-  map. The preview is what goes
-  out, and there is no button to make the map: it is drawn whole and filed in Media as
+  analyst presses **Show the map**, picks a map or a ground, or a press makes the map;
+  its towns, outlines and pictures are the app's and the case's own, so they show
+  before. The preview is what goes out, and there is no button to make the map: it is drawn whole and filed in Media as
   made from the video (`POST /cases/{id}/scenes/map`, *convoy recap map.jpg*) when the
   thread needs its picture and no map made matches its choices, on **Publish** (before
   the hand-off to the extension), the recap's **Copy**, **Copy all** and the recap's
@@ -6908,9 +6939,8 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
   to make one); **Post the whole video** goes back. Nothing is cut or re-encoded there.
   The draft keeps `kind: 'video'`, `video`, `title`, `order`, the texts beside `body`
   (`posts`), `first`, and the `sheet`, `clip` or `link` it uses, `recap: 'map'` with its
-  `mapOptions` (`background`, `line`, `signature`, `mark`) and the `map` made for them,
-  each post its `key`
-  (`video`, `place:<proof>`) and `edited`. It saves itself, opens, is marked posted,
+  `mapOptions` (`background`, `scenes`, `line`, `signature`, `mark`) and the `map` made
+  for them, each post its `key` (`video`, `place:<proof>`) and `edited`. It saves itself, opens, is marked posted,
   deleted with Undo and handed to the extension, its files on each post, like any
   thread. It goes out with Publish only: Reply under the source is a geolocation's.
 - **The extension window** says once, on arriving in Post without the capture
