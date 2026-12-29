@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fileRecapMap, fileThreadSheet, makeRecapMap, recapSigning } from './threadSheet.js';
+import { fileRecapMap, fileThreadSheet, makeRecapAnimation, makeRecapMap, recapSigning } from './threadSheet.js';
+import { endExport, startExport } from '../../lib/plate/exportRun.svelte.js';
 import { prefs, templatesState } from '../../lib/state.svelte.js';
 
 /** A video thread's recap pictures, filed in Media through their own routes. */
@@ -93,5 +94,71 @@ describe('making the recap map', () => {
     templatesState.proof = [];
     prefs.proofTemplate = '';
     prefs.signatureHandle = '';
+  });
+});
+
+describe('making the recap map as a video', () => {
+  const slide = (name, lat, lon) => ({ name, title: name, row: { points: [{ lat, lon }] } });
+  const ASKED = { video: 'media/convoy.mp4', slides: [slide('bridge', 16.05, 44.1), slide('gate', 16.21, 44.32)], options: { background: 'map' }, seconds: 61 };
+  const beats = [{ seconds: 1, tween: [0, 1] }];
+  /** The app, keeping the pictures it is sent. */
+  const app = ({ ffmpeg = true } = {}) => {
+    const calls = [];
+    return {
+      calls,
+      get: vi.fn(async (path) => (path === '/api/settings/ffmpeg' ? { available: ffmpeg } : { towns: [], attribution: null })),
+      post: vi.fn(async (path, form) => { calls.push([path, form]); return path.endsWith('/pictures') ? { staged: 'token' } : { path: 'media/convoy recap map.mp4' }; }),
+      del: vi.fn(async () => ({})),
+      signing: async () => ({ providers: [] }),
+    };
+  };
+  const animate = vi.fn(async (places, options, { pictures }) => {
+    await pictures.add('tweens', new Blob(['t'], { type: 'image/jpeg' }));
+    await pictures.add('frames', new Blob(['f'], { type: 'image/jpeg' }));
+    return { beats, seconds: 1 };
+  });
+
+  it('sends what it draws and files the video made from the thread\'s own', async () => {
+    const server = app();
+    const say = vi.fn();
+    expect(await makeRecapAnimation('case 1', ASKED, { say }, { animate, ...server })).toBe('media/convoy recap map.mp4');
+    const [places, options, deps] = animate.mock.calls[0];
+    expect(places.map((one) => one.number)).toEqual([1, 2]);
+    expect(options).toBe(ASKED.options);
+    expect(deps).toMatchObject({ caseId: 'case 1', video: 'media/convoy.mp4', length: 61, say });
+    const [path, form] = server.calls.at(-1);
+    expect(path).toBe('/api/cases/case%201/scenes/animation');
+    expect([form.get('video'), form.get('staged'), JSON.parse(form.get('beats'))]).toEqual(['media/convoy.mp4', 'token', beats]);
+    expect(server.del).not.toHaveBeenCalled();
+  });
+
+  it('says so, and draws nothing, without ffmpeg or for places with no map', async () => {
+    animate.mockClear();
+    const server = app({ ffmpeg: false });
+    await expect(makeRecapAnimation('case-1', ASKED, {}, { animate, ...server })).rejects.toThrow(/needs ffmpeg/);
+    await expect(makeRecapAnimation('case-1', { ...ASKED, slides: ASKED.slides.slice(0, 1) }, {}, { animate, ...app() })).rejects.toThrow('these places have no map');
+    expect([animate.mock.calls.length, server.post.mock.calls.length]).toEqual([0, 0]);
+  });
+
+  it('waits for a Map plate being exported, one video at a time', async () => {
+    startExport('Front', 'case-1', () => {});
+    const say = vi.fn();
+    const pause = vi.fn(async () => { if (pause.mock.calls.length === 2) endExport(); });
+    await makeRecapAnimation('case-1', ASKED, { say }, { animate, ...app(), pause });
+    expect(pause).toHaveBeenCalledTimes(2);
+    expect(say).toHaveBeenCalledWith('Waiting for the Map plate export…');
+  });
+
+  it('files nothing once stopped, and has the app forget the pictures it was sent', async () => {
+    const stopper = new AbortController();
+    const server = app();
+    const stopped = async (places, options, { pictures, check }) => {
+      for (let i = 0; i < 12; i += 1) await pictures.add('tweens', new Blob(['t'], { type: 'image/jpeg' }));
+      stopper.abort();
+      check();
+    };
+    await expect(makeRecapAnimation('case-1', ASKED, { signal: stopper.signal }, { animate: stopped, ...server })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(server.calls.map(([path]) => path)).toEqual(['/api/cases/case-1/map-plates/export/pictures']);
+    expect(server.del).toHaveBeenCalledWith('/api/cases/case-1/map-plates/export/pictures/token');
   });
 });

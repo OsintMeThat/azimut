@@ -6915,9 +6915,25 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
     credit (the scale moves to the bottom right corner when it takes the bottom left),
     the mark small in the top right corner; the signature needs a logo or a handle, and
     says to set them in Settings → Publishing.
+  - **Animated**, off by default, posts the same map as a short video in place of the
+    picture: the country with a red dot where the places are and its name, one flight
+    down to their ground, the places landing in the video's order, each with a few
+    seconds of its own passage in its picture when the map has its scenes, then the map
+    as it is without it, held two seconds and the last frame of the video
+    (`recap/timeline.js`). It is an MP4 of 1600 × 900 at 30 frames a second with no
+    sound, about 14 seconds and never more than 20: past what fits, places land a few
+    at a time. The signature, the mark and the credit stand on it all along. Where the
+    country is not known, or the map is about as wide as it, it starts on the places'
+    ground.
 
   It is laid out as plain data first (`recap/layout.js`, `recap/scenes.js`), then drawn
-  from that plan (`recap/draw.js`), its tiles asked five at a time.
+  from that plan (`recap/draw.js`), its tiles asked five at a time. The animation is that
+  plan drawn at each moment (`lib/recapAnimation.js`), one frame at a time, sent as Map
+  plate's exports send theirs and made into the video by the same code, one video at a
+  time: it waits for a Map plate being exported. The flight (`recap/flight.js`) goes over
+  the same imagery at a few heights, seven at most and a dozen or so tiles each, the
+  drawn country laid flat under it so its borders meet the ground; without one of those
+  tiles, the country gives way to the map with a plain cross-fade.
   **Local first**: the preview is drawn on a plain ground, no tile asked, until the
   analyst presses **Show the map**, picks a map or a ground, or a press makes the map;
   its towns, outlines and pictures are the app's and the case's own, so they show
@@ -6936,7 +6952,14 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
   recap waits for a map made for it, and gets the one made before back when the choice
   is undone; the same choices made again are one file. A draft keeps the `map` only
   while it is the one its choices draw. A thread saved before the map opens on its
-  sheet. **When the video is over the
+  sheet. **An animated map** is made on the same presses, or on its own **Make it now** to
+  be seen first, and then plays in the preview's place. While it is made the line says
+  what it is drawing and how far it is, with **Stop**, which ends the press too and files
+  nothing; a choice changed meanwhile starts it over. It is filed in Media beside the map
+  (`POST /cases/{id}/scenes/animation`, *convoy animated map.mp4*) and goes out as the
+  recap's video. One that cannot be made (no ffmpeg, a video of the case that cannot be
+  read, a tile that did not load) says why under the choice, with **Try again**, and the
+  recap carries the picture, so the thread never waits for it. **When the video is over the
   platform's limit** (`lib/videoLimits.js`: *This video runs 24:10, and X takes 20 minutes
   from a free account.*), the column offers the clip a place cut for its post, one per
   thread on the video's post, else its link (with **Cut for the post** named as the way
@@ -6944,9 +6967,9 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
   The draft keeps `kind: 'video'`, `video`, `title`, `order`, the texts beside `body`
   (`posts`), `first`, and the `sheet`, `clip` or `link` it uses, `recap: 'map'` with its
   `mapOptions` (`background`, `scenes`, `line`, `signature`, `mark`) and the `map` made
-  for them, each post its `key` (`video`, `place:<proof>`) and `edited`. It saves itself, opens, is marked posted,
-  deleted with Undo and handed to the extension, its files on each post, like any
-  thread. It goes out with Publish only: Reply under the source is a geolocation's.
+  for them, `animated` when it is and the `animation` made, each post its `key` (`video`,
+  `place:<proof>`) and `edited`. It saves itself, opens, is marked posted, deleted with
+  Undo and handed to the extension, its files on each post, like any thread. It goes out with Publish only: Reply under the source is a geolocation's.
 - **The extension window** says once, on arriving in Post without the capture
   extension, why it is worth having here: it fills the whole thread in X or Bluesky,
   pictures included, and can reply under the source post or capture it into the case.
@@ -8428,7 +8451,8 @@ print resolution or a width in pixels for a post, its paper see-through when ask
 copies the page to the clipboard, or writes a PDF of the paper size; for a played
 plate, its days as an MP4, a GIF or an evolution sheet, the legend listing what any
 of them draws so it stays still. A video is 1280 or 1920 pixels along its long side,
-in the page's shape and both sides even (an upright story is 1080 × 1920). A plate
+in the page's shape and both sides even (an upright story is 1080 × 1920). Its pictures and
+its clips are put in one set of colours, so nothing shifts where a clip starts. A plate
 with slides plays each day and then its slides, and the dialog says how long the video runs: in an MP4 each slide's clips run in their
 boxes, with their sound when it is kept, the frame and the source line over them; a
 GIF shows a clip by its first frame, and the evolution sheet keeps to the days.

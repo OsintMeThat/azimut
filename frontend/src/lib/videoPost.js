@@ -105,7 +105,8 @@ const typeOf = (media) => (media.some((one) => one.kind === 'video') ? 'video' :
  *   video's link (`videoLink`), and `#video` the thread's title, the analyst's.
  * - `sheet`: the contact sheet's case path once filed, else its post waits for it.
  * - `recap`: what the recap carries, `map` or `sheet`; `map`: the recap map's
- *   case path once made, else the recap waits for it.
+ *   case path once made, else the recap waits for it; `animation`: the same map as a
+ *   video, carried in its place.
  * - `clip`: a clip to post in place of the whole video; `link`: the video goes as its link.
  * - `facts`: each place's address by proof name, once read (`placeFields`).
  * - `extra`: the template's boilerplate posts, texts after the thread.
@@ -114,7 +115,7 @@ const typeOf = (media) => (media.some((one) => one.kind === 'video') ? 'video' :
  */
 export function videoPosts({
   video, slides = [], layout = videoLayout(), common = {}, sheet = null, clip = null, link = false, facts = {}, extra = [],
-  recap = 'sheet', map = null,
+  recap = 'sheet', map = null, animation = null,
 }) {
   const named = { path: video?.path ?? null, title: video?.title ?? '' };
   const shared = { video: named.title, mention: common.mention ?? '', source: common.source ?? '' };
@@ -123,7 +124,7 @@ export function videoPosts({
   const posts = pieces.map((piece) => {
     const media = piece.media.flatMap((one) => {
       if (one.kind === 'sheet') return sheet ? [{ kind: 'picture', path: sheet }] : [];
-      if (one.kind === 'map') return map ? [{ kind: 'picture', path: map }] : [];
+      if (one.kind === 'map') return animation ? [{ kind: 'video', path: animation }] : map ? [{ kind: 'picture', path: map }] : [];
       return one.path ? [one] : [];
     });
     const files = { mediaType: typeOf(media), mediaPaths: media.map((one) => one.path).slice(0, 4) };

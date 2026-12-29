@@ -272,6 +272,7 @@ proof for publication.
 | ✅ **Wall** | The case's people, units and families on one canvas at any day: a free wall of cards, an order of battle or a family tree, with symbols, crests, leaders, bases, counted losses and the source of each tie, made by hand from a bar of buttons and sent or brought in as a file. |
 | ✅ **Who is seen in a proof** | Geo Proof files the people, units and vehicles a proof shows, and a loss it proves counts in the unit's. |
 | ✅ **Scout in one press** | Its bubble shows before the plugin is there: a press says what it does and needs, then downloads the signed plugin and switches it on. A newer Scout is told, and the public one updates in one press. |
+| ✅ **Recap map of a video thread** | The places on one map that says where in the world they are, with a picture of each scene round it, and as a short video for the first post. |
 | ✅ **Save online** | Saves a whole case, locked with its own password, to a folder a drive sends on or to a private GitHub repository, counts what is left to save, and brings a case back on another computer beside the ones there. |
 | ✅ **One case for two or three** | Says who saved what since, and puts two people's work together: what is new comes in alone, and the analyst chooses only where both changed the same thing. |
 

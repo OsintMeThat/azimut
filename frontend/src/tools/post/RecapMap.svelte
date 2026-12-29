@@ -8,6 +8,11 @@
    * composer draws it whole and files it when the thread needs its picture
    * (`post/threadSheet.js` `makeRecapMap`), never on a choice.
    *
+   * **Animated** posts the same map as a short video (`makeRecapAnimation`): made when the
+   * thread needs it or on its own press, played here once made. While it is drawn it says
+   * what it is at and takes a Stop; one that cannot be made says why, and the recap keeps
+   * the picture.
+   *
    * Local first: the preview is drawn on a plain ground until the analyst asks for the
    * map (`live`): Show the map, a pick of a map or of a ground. Its towns, its countries
    * and its footage are the app's and the case's own, so they need no press. Places too
@@ -43,6 +48,17 @@
     onoptions,
     /** Ask for the map's tiles. */
     onlive,
+    /** Whether the map goes as a video, the address of the one made for these choices, and why it could not be made. */
+    animated = false,
+    film = '',
+    refused = '',
+    /** What the video being made is at, `{ said, share }`, or null. */
+    filming = null,
+    /** `(on)`: the map goes animated, or still. */
+    onanimated,
+    /** Make the video now, and stop the one being made. */
+    onmake,
+    onstop,
     /** The preview's drawing, `lib/recapMap.js`'s by default. */
     preview = recapMapPreview,
     /** `(url)`: the small preview as drawn, null while the recap shows none; the thread's preview shows it too. */
@@ -152,14 +168,20 @@
 
   {#if onMap}
     <div class="rm-preview dark-surface" aria-busy={drawing}>
-      {#if shown}<img src={shown.url} alt="The recap map, small" />{/if}
-      {#if !live}
-        <button type="button" class="btn btn-sm rm-show" onclick={() => onlive?.()}
-          title="Loads the map's tiles for this preview">
-          <Icon name="satellite" size={13} /> Show the map
-        </button>
-      {:else if shown?.missing}
-        <span class="rm-gap" title="Some tiles did not load: the plain ground shows there">Some tiles did not load</span>
+      {#if film}
+        <!-- svelte-ignore a11y_media_has_caption -->
+        <video src={film} poster={shown?.url} controls loop muted playsinline preload="none" data-testid="recap-film"
+          title="The animated map as it goes out; it has no sound"></video>
+      {:else}
+        {#if shown}<img src={shown.url} alt="The recap map, small" />{/if}
+        {#if !live}
+          <button type="button" class="btn btn-sm rm-show" onclick={() => onlive?.()}
+            title="Loads the map's tiles for this preview">
+            <Icon name="satellite" size={13} /> Show the map
+          </button>
+        {:else if shown?.missing}
+          <span class="rm-gap" title="Some tiles did not load: the plain ground shows there">Some tiles did not load</span>
+        {/if}
       {/if}
     </div>
 
@@ -172,6 +194,22 @@
         {/each}
       </div>
     </div>
+    <div class="rm-row">
+      <label class="rm-check" title="A short video in place of the picture: the country, the way down, then each place in turn">
+        <input type="checkbox" checked={animated} onchange={(event) => onanimated?.(event.currentTarget.checked)} />
+        Animated
+      </label>
+      {#if animated && filming}
+        <span class="rm-film" role="status" data-testid="recap-filming">{filming.said}{filming.share > 0 && filming.share < 1 ? ` ${Math.round(filming.share * 100)}%` : ''}</span>
+        <button type="button" class="btn btn-ghost btn-sm" title="Stop making the video; nothing is posted or kept" onclick={() => onstop?.()}>Stop</button>
+      {:else if animated && !film}
+        <button type="button" class="btn btn-ghost btn-sm" title="Make the video now to see it; else it is made when the thread goes"
+          onclick={() => onmake?.()}>{refused ? 'Try again' : 'Make it now'}</button>
+      {/if}
+    </div>
+    {#if refused}
+      <p class="rm-note" data-testid="recap-refused">Not animated: {refused.replace(/\.$/, '')}. The recap carries the picture.</p>
+    {/if}
     <label class="rm-check" title="A dashed line from place to place, in the order the video shows them">
       <input type="checkbox" checked={wanted.line} onchange={(event) => choose({ line: event.currentTarget.checked })} />
       Line in video order
@@ -206,6 +244,8 @@
     border-radius: var(--r-md);
     background: #2b3138;
   }
+  .rm-film { flex: 1; min-width: 0; text-align: right; color: var(--text-3); font-size: var(--fs-xs); }
+  .rm-preview video { position: absolute; inset: 0; width: 100%; height: 100%; }
   .rm-preview img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .rm-show { position: relative; gap: 6px; box-shadow: var(--shadow-2); }
   .rm-gap {

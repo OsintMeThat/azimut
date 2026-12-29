@@ -27,10 +27,11 @@ vi.mock('../lib/extBridge.js', () => ({
 
 // the sheet and the map are drawn by the browser's canvas, which happy-dom has not: what is
 // asked of them, and their filing, are the subject here
-const sheets = vi.hoisted(() => ({ file: null, make: null, preview: null }));
+const sheets = vi.hoisted(() => ({ file: null, make: null, preview: null, film: null }));
 vi.mock('./post/threadSheet.js', () => ({
   fileThreadSheet: (...args) => sheets.file(...args),
   makeRecapMap: (...args) => sheets.make(...args),
+  makeRecapAnimation: (...args) => sheets.film(...args),
 }));
 vi.mock('../lib/recapMap.js', async (original) => ({
   ...(await original()),
@@ -46,6 +47,7 @@ const CASE = { id: 'case-1', folders: [], entities: [] };
 const VIDEO = 'media/convoy.mp4';
 const SHEET = 'media/Convoy on the coast road contact sheet.jpg';
 const MAP = 'media/Convoy on the coast road recap map.jpg';
+const FILM = 'media/Convoy on the coast road animated map.mp4';
 const CLIP = 'media/Convoy on the coast road 0m00s–0m07s.mp4';
 const SOURCE = 'https://x.com/example/status/1';
 
@@ -182,6 +184,7 @@ beforeEach(() => {
   });
   sheets.file = vi.fn(async () => SHEET);
   sheets.make = vi.fn(async () => MAP);
+  sheets.film = vi.fn(async () => FILM);
   sheets.preview = vi.fn(async () => ({ url: 'blob:preview', missing: 0, revoke: vi.fn() }));
   bridge.installed = null;
   bridge.handOffPost = vi.fn(async () => true);
@@ -752,6 +755,166 @@ describe('the recap map', () => {
     await settle();
     expect(radios('Recap picture').find((one) => one.getAttribute('aria-checked') === 'true').textContent).toBe('Proofs sheet');
     expect(target.querySelector('.first-pics img').getAttribute('src')).toContain(encodeURIComponent('contact sheet'));
+    await saved();
+    expect(draftWrites()).toHaveLength(0);
+  });
+});
+
+describe('the recap map, animated', () => {
+  const animated = () => [...recapPicture().querySelectorAll('.rm-check')].find((one) => one.textContent.trim() === 'Animated').querySelector('input');
+  const publish = () => target.querySelector('[data-guide="post.publish"]').click();
+  /** A making that waits: `say` what it is at, `signal` it is stopped by, `done` and `fail` its end. */
+  function slowly() {
+    const held = {};
+    sheets.film = vi.fn((_case, asked, { say, signal }) => new Promise((resolve, reject) => {
+      Object.assign(held, { say, signal, done: () => resolve(FILM), fail: reject });
+      signal.addEventListener('abort', () => reject(new DOMException('stopped', 'AbortError')));
+    }));
+    return held;
+  }
+  beforeEach(() => { bridge.installed = '0.3.4'; });
+
+  it('is off until ticked, and then goes on the recap in place of the picture', async () => {
+    await startFromGallery();
+    clipboard();
+    expect(animated().checked).toBe(false);
+    animated().click();
+    await settle();
+    // nothing is made, nor asked of the network, for the tick
+    expect(sheets.film).not.toHaveBeenCalled();
+    expect(pendingMap().textContent).toContain('Animated recap map');
+    publish();
+    await settle();
+    expect(sheets.make).not.toHaveBeenCalled();
+    expect(sheets.film).toHaveBeenCalledTimes(1);
+    const [caseId, asked] = sheets.film.mock.calls[0];
+    expect(caseId).toBe(CASE.id);
+    expect(asked).toMatchObject({ video: VIDEO, seconds: lists.seconds, options: { background: 'satellite', scenes: false } });
+    expect(bridge.handOffPost.mock.calls[0][0].posts[0]).toEqual({ text: RECAP, files: [FILM] });
+    // played in the column once made, loading nothing until it is pressed
+    const film = recapPicture().querySelector('[data-testid="recap-film"]');
+    expect(film.getAttribute('src')).toContain(encodeURIComponent('animated map'));
+    expect(film.getAttribute('preload')).toBe('none');
+    // kept for the same choices, and the picture is one press back
+    publish();
+    await settle();
+    expect(sheets.film).toHaveBeenCalledTimes(1);
+    await saved();
+    expect(draftWrites().at(-1)[1].state).toMatchObject({ recap: 'map', animated: true, animation: FILM });
+    expect('map' in draftWrites().at(-1)[1].state).toBe(false);
+    animated().click();
+    await settle();
+    publish();
+    await settle();
+    expect(bridge.handOffPost.mock.calls.at(-1)[0].posts[0].files).toEqual([MAP]);
+    await saved();
+    const state = draftWrites().at(-1)[1].state;
+    expect('animated' in state || 'animation' in state).toBe(false);
+  });
+
+  it('is made on its own press, says what it is at, and stops', async () => {
+    const held = slowly();
+    await startFromGallery();
+    animated().click();
+    await settle();
+    button(recapPicture(), 'Make it now').click();
+    await settle();
+    held.say('Drawing place 2 of 3…', 45, 100);
+    flushSync();
+    expect(recapPicture().querySelector('[data-testid="recap-filming"]').textContent).toBe('Drawing place 2 of 3… 45%');
+    expect(pendingMap().textContent.trim()).toBe('Making the animated map…');
+    button(recapPicture(), 'Stop').click();
+    await settle();
+    expect(held.signal.aborted).toBe(true);
+    // stopped by hand: nothing made in its place, nothing said, and it can be asked again
+    expect(sheets.make).not.toHaveBeenCalled();
+    expect(toasts().filter((one) => /could not/.test(one))).toEqual([]);
+    expect(button(recapPicture(), 'Make it now')).toBeTruthy();
+  });
+
+  it('ends the press when stopped by hand: nothing goes out', async () => {
+    slowly();
+    await startFromGallery();
+    clipboard();
+    animated().click();
+    await settle();
+    publish();
+    await settle();
+    button(recapPicture(), 'Stop').click();
+    await settle();
+    expect(bridge.handOffPost).not.toHaveBeenCalled();
+    expect(window.open).not.toHaveBeenCalled();
+    expect(target.querySelector('[data-guide="post.publish"]').disabled).toBe(false);
+  });
+
+  it('leaves the recap its picture when it cannot be made, and says why', async () => {
+    sheets.film = vi.fn(async () => { throw new Error('making a video needs ffmpeg'); });
+    await startFromGallery();
+    const writeText = clipboard();
+    animated().click();
+    await settle();
+    publish();
+    await settle();
+    expect(bridge.handOffPost.mock.calls[0][0].posts[0].files).toEqual([MAP]);
+    expect(recapPicture().querySelector('[data-testid="recap-refused"]').textContent)
+      .toBe('Not animated: making a video needs ffmpeg. The recap carries the picture.');
+    const said = uiState.toasts.find((one) => one.message === 'The animated map could not be made, so the recap carries the picture.');
+    said.action.onClick();
+    expect(writeText.mock.calls.at(-1)[0]).toContain('Animated recap map not made');
+    // not tried again behind the analyst's back, only on their press
+    publish();
+    await settle();
+    expect(sheets.film).toHaveBeenCalledTimes(1);
+    sheets.film = vi.fn(async () => FILM);
+    button(recapPicture(), 'Try again').click();
+    await settle();
+    expect(sheets.film).toHaveBeenCalledTimes(1);
+    expect(recapPicture().querySelector('[data-testid="recap-film"]')).not.toBeNull();
+  });
+
+  it('is made again for a choice changed while it was made, and dropped when its post is left', async () => {
+    const held = slowly();
+    await startFromGallery();
+    clipboard();
+    animated().click();
+    await settle();
+    publish();
+    await settle();
+    const first = held.signal;
+    [...recapPicture().querySelectorAll('.rm-check')].find((one) => one.textContent.trim() === 'Line in video order').querySelector('input').click();
+    await settle();
+    expect(first.aborted).toBe(true);
+    expect(sheets.film).toHaveBeenCalledTimes(2);
+    expect(sheets.film.mock.calls[1][1].options.line).toBe(true);
+    unmount(app);
+    app = null;
+    expect(held.signal.aborted).toBe(true);
+    await settle();
+    expect(bridge.handOffPost).not.toHaveBeenCalled();
+  });
+
+  it('opens again with its video, and an older draft without one as it was', async () => {
+    const stateOf = (name, extra) => ({ title: name, state: {
+      kind: 'video', video: VIDEO, order: 'recap', first: 'recap', posts: VIDEO_THREAD_STARTERS[0].posts, body: VIDEO_THREAD_STARTERS[0].body,
+      mention: '@GeoConfirmed', source: SOURCE, target: 'x', tweet1: RECAP, tweet1Edited: false, mediaEnabled: false, mediaType: 'none',
+      extraTweets: [], recap: 'map', mapOptions: { background: 'satellite' }, map: MAP, ...extra,
+    } });
+    const draft = (name) => ({ name, title: name, target: 'x', kind: 'video', video: VIDEO, posts: 1, updated_at: '2026-11-10T10:00:00Z' });
+    lists.drafts = [draft('Animated'), draft('Older')];
+    lists.saved = { Animated: stateOf('Animated', { animated: true, animation: FILM, firstMedia: [FILM], firstMediaType: 'video' }),
+      Older: stateOf('Older', { firstMedia: [MAP], firstMediaType: 'images' }) };
+    await mountPost();
+    [...home().querySelectorAll('.ph-open')][0].click();
+    await settle();
+    expect(animated().checked).toBe(true);
+    expect(pendingMap()).toBeNull();
+    expect(recapPicture().querySelector('[data-testid="recap-film"]')).not.toBeNull();
+    button(target, 'Posts').click();
+    await settle();
+    [...home().querySelectorAll('.ph-open')][1].click();
+    await settle();
+    expect(animated().checked).toBe(false);
+    expect(recapPicturePath()).toContain(encodeURIComponent('recap map'));
     await saved();
     expect(draftWrites()).toHaveLength(0);
   });

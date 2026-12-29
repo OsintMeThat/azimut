@@ -23,7 +23,7 @@
   import { fitsOn, leftWords, piecePosts, resolvePieces } from './post/pieces.js';
   import { overWords, videoFits } from '../lib/videoLimits.js';
   import { videoName } from '../lib/proofScene.js';
-  import { fileThreadSheet, makeRecapMap } from './post/threadSheet.js';
+  import { fileThreadSheet, makeRecapAnimation, makeRecapMap } from './post/threadSheet.js';
   import RecapMap from './post/RecapMap.svelte';
   import { BACKGROUND_NAMES, mapKind, mapOptions, recapPlaces } from '../lib/recapMap.js';
   import { defaultProofTemplate } from '../lib/proofTemplates.js';
@@ -320,7 +320,7 @@
     altTexts = Object.fromEntries(Object.entries(altTexts).map(([path, text]) => [move(path), text]));
     altSeen = new Set([...altSeen].map(move));
     if (thread) {
-      for (const key of ['video', 'clip', 'sheet', 'map', 'first']) thread[key] = move(thread[key]);
+      for (const key of ['video', 'clip', 'sheet', 'map', 'animation', 'first']) thread[key] = move(thread[key]);
       thread.written = Object.fromEntries(Object.entries(thread.written).map(([key, text]) => [move(key), text]));
       const run = postRun;
       if (thread.video) {
@@ -612,6 +612,11 @@
       // for (`mapFor`). `mapLive` is whether its tiles may be asked for, never saved: the
       // analyst pressed for the map. `mapState` is 'making' while the map is drawn and filed.
       recap: 'sheet', map: null, mapFor: null, mapOptions: mapOptions(), mapLive: false, mapState: '',
+      // the same map as a short video in its place, off until ticked: the file made, with
+      // the choices it was made for as the map's; `stillFor` the choices it could not be
+      // made for, the recap carrying the picture, and `stillWhy` what stopped it; `filming`
+      // what is being drawn, `{ said, share }`
+      animated: false, animation: null, animationFor: null, stillFor: null, stillWhy: '', filming: null,
       // the recap and the video's text each order was left with in this post, by its
       // key, and the words of each post the analyst rewrote, kept through an order that
       // has no such post
@@ -634,6 +639,9 @@
       map: path(s.map),
       mapFor: path(s.map) ? mapOptions(s.mapOptions) : null,
       mapOptions: mapOptions(s.mapOptions),
+      animated: s.animated === true,
+      animation: path(s.animation),
+      animationFor: path(s.animation) ? mapOptions(s.mapOptions) : null,
       order: layout.order,
       own: presetOf(layout.order) ? null : [...layout.order],
       texts: { video: layout.video, place: layout.place },
@@ -657,6 +665,8 @@
       ...(thread.sheet ? { sheet: thread.sheet } : {}),
       ...(thread.recap === 'map' ? { recap: 'map', mapOptions: { ...thread.mapOptions } } : {}),
       ...(madeMap() ? { map: thread.map } : {}),
+      ...(thread.recap === 'map' && thread.animated ? { animated: true } : {}),
+      ...(thread.recap === 'map' && madeAnimation() ? { animation: thread.animation } : {}),
       ...(thread.clip ? { clip: thread.clip } : {}),
       ...(thread.link ? { link: true } : {}),
     };
@@ -711,6 +721,7 @@
       thread.mapOptions = mapOptions({ ...thread.mapOptions, scenes: kind === 'scenes' });
       thread.mapLive = true;
     }
+    filming?.abort(AGAIN);
     layoutThread();
     fileSheetIfShown();
   }
@@ -721,34 +732,100 @@
   /** The recap map made for the thread's choices as they stand, or null. */
   const madeMap = () => (thread?.map && sameMap(thread.mapFor, thread.mapOptions) ? thread.map : null);
 
+  /** Whether the recap carries the map animated: asked for, and not refused for these choices. */
+  const goesAnimated = () => !!thread?.animated && !sameMap(thread.stillFor, thread.mapOptions);
+
+  /** The animated map made for the thread's choices as they stand, or null. */
+  const madeAnimation = () => (goesAnimated() && thread.animation && sameMap(thread.animationFor, thread.mapOptions) ? thread.animation : null);
+
+  /** What the recap carries of its map: the file made for it, or null while it waits for one. */
+  const madeRecap = () => (goesAnimated() ? madeAnimation() : madeMap());
+
   // The recap carries the map and none made matches its choices: it is made when the
   // thread needs its picture (Publish, the hand-off, Copy, Download), never on a choice.
   const mapPending = $derived(!!thread?.slides && hasRecap(thread.order) && thread.recap === 'map'
-    && !!mapKind(recapPlaces(thread.slides), thread.mapOptions) && !madeMap());
+    && !!mapKind(recapPlaces(thread.slides), thread.mapOptions) && !madeRecap());
 
   /** A choice of the map changed: the recap carries the map made for it, or waits for one. Nothing is filed. */
   function setMapOptions(patch) {
     if (!thread) return;
-    const before = madeMap();
+    const before = madeRecap();
     thread.mapOptions = mapOptions({ ...thread.mapOptions, ...patch });
     // a ground picked is a press for the map
     if ('background' in patch) thread.mapLive = true;
-    if (madeMap() !== before) layoutThread();
+    filming?.abort(AGAIN);
+    if (madeRecap() !== before) layoutThread();
   }
 
-  // The making under way, shared by every press that needs the map: `{ options, run }`.
-  let mapMaking = null;
+  /** The recap carries its map animated, or still. */
+  function setAnimated(on) {
+    if (!thread) return;
+    thread.animated = on;
+    thread.stillFor = null;
+    thread.stillWhy = '';
+    filming?.abort(AGAIN);
+    layoutThread();
+  }
 
-  /** Draw the map whole for these choices and file it: the recap carries it. Answers `{ ok, error? }`. */
-  async function makeMapFor(options) {
+  // The making under way, shared by every press that needs the map: `{ options, animated, run }`.
+  let mapMaking = null;
+  // …and what stops the animation being made: by hand, because its post is left, or, the
+  // press going on, because the recap is to carry something else.
+  let filming = null;
+  const AGAIN = 'again';
+  function stopFilming() {
+    filming?.abort();
+    filming = null;
+  }
+  onDestroy(stopFilming);
+
+  /**
+   * Make the map move for these choices and file the video: the recap carries it. Answers
+   * `{ ok, stopped?, again?, gone? }`; one that cannot be made leaves the recap its picture, and says why.
+   */
+  async function filmFor(options) {
+    const run = postRun;
+    const stop = new AbortController();
+    filming = stop;
+    thread.filming = { said: 'Loading the map…', share: 0 };
+    try {
+      const path = await makeRecapAnimation(caseState.current?.id, { video: thread.video, slides: thread.slides, options, seconds: thread.seconds }, {
+        signal: stop.signal,
+        say: (said, done = 0, total = 0) => {
+          if (run === postRun && thread) thread.filming = { said, share: total ? done / total : 0 };
+        },
+      });
+      if (run !== postRun || !thread) return { ok: false, gone: true };
+      thread.animation = path;
+      thread.animationFor = options;
+      return { ok: true };
+    } catch (error) {
+      if (run !== postRun || !thread) return { ok: false, gone: true };
+      if (stop.signal.aborted) return { ok: false, stopped: stop.signal.reason !== AGAIN, again: true };
+      thread.stillFor = options;
+      thread.stillWhy = error?.message ?? String(error);
+      sayMapFailed('The animated map could not be made, so the recap carries the picture.', error, options, 'Animated recap map not made');
+      return { ok: false };
+    } finally {
+      if (filming === stop) filming = null;
+      if (run === postRun && thread) thread.filming = null;
+    }
+  }
+
+  /** Make what the recap carries for these choices and file it, animated or not. Answers `{ ok, error?, stopped?, gone? }`. */
+  async function makeMapFor(options, animated) {
     const caseId = caseState.current?.id;
     const run = postRun;
     thread.mapState = 'making';
     try {
-      const path = await makeRecapMap(caseId, { video: thread.video, slides: thread.slides, options });
-      if (run !== postRun || !thread) return { ok: false, gone: true };
-      thread.map = path;
-      thread.mapFor = options;
+      const film = animated ? await filmFor(options) : null;
+      if (film?.gone || film?.again) return film;
+      if (!film?.ok && !madeMap()) {
+        const path = await makeRecapMap(caseId, { video: thread.video, slides: thread.slides, options });
+        if (run !== postRun || !thread) return { ok: false, gone: true };
+        thread.map = path;
+        thread.mapFor = options;
+      }
       // its tiles were asked on this press: the preview shows them too
       thread.mapLive = true;
       layoutThread();
@@ -766,15 +843,20 @@
   /**
    * The recap map a press needs, made first when the recap carries the map and none made
    * matches its choices. Answers whether the press may go on; when the map could not be
-   * made, `stopped` says so, with a report to copy.
+   * made, `stopped` says so, with a report to copy. An animation stopped by hand ends the press.
    */
   async function readyRecapMap(stopped) {
     // a choice changed while it was made: made again for the choice that stands
     for (let tries = 0; mapPending && tries < 3; tries += 1) {
       const options = { ...thread.mapOptions };
-      if (!mapMaking || !sameMap(mapMaking.options, options)) mapMaking = { options, run: makeMapFor(options) };
+      const animated = goesAnimated();
+      if (!mapMaking || mapMaking.animated !== animated || !sameMap(mapMaking.options, options)) {
+        filming?.abort(AGAIN);
+        mapMaking = { options, animated, run: makeMapFor(options, animated) };
+      }
       const made = await mapMaking.run;
-      if (made.gone) return false;
+      if (made.gone || made.stopped) return false;
+      if (made.again) continue;
       if (!made.ok) {
         sayMapFailed(stopped, made.error, options);
         return false;
@@ -784,9 +866,9 @@
   }
 
   /** The map could not be made: one sentence, and what happened for a report. */
-  function sayMapFailed(stopped, error, options) {
+  function sayMapFailed(stopped, error, options, title = 'Recap map not made') {
     const report = [
-      'Recap map not made',
+      title,
       `Video: ${thread?.video ?? ''}`,
       `Places: ${recapPlaces(thread?.slides ?? []).length}`,
       `Background: ${BACKGROUND_NAMES[options.background]}${options.scenes ? ', with scenes' : ''}${options.line ? ', line' : ''}${options.signature ? ', signature' : ''}${options.mark ? ', Azimut mark' : ''}`,
@@ -795,11 +877,17 @@
     toast(stopped, 'warn', 12000, { label: 'Copy report', onClick: () => copyText(report, { said: 'Report copied' }) });
   }
 
+  /** The animated map made on its own press, to be seen before the thread goes; asked again after a refusal. */
+  async function makeAnimationNow() {
+    if (thread.stillFor) setAnimated(true);
+    await readyRecapMap('The recap map could not be made.');
+  }
+
   /** The recap's map, made first when it is to make, downloaded. */
   async function downloadRecapMap() {
     if (!(await readyRecapMap('The recap map could not be made, so nothing was downloaded.'))) return;
-    const map = madeMap();
-    if (map) downloadPostMedia([map]);
+    const made = madeRecap();
+    if (made) downloadPostMedia([made]);
   }
 
   /** What `#video` says: the thread's title, or an older draft's video title in Media. */
@@ -825,7 +913,8 @@
       facts: thread.facts,
       extra: thread.extra,
       recap: thread.recap,
-      map: madeMap(),
+      map: goesAnimated() ? null : madeMap(),
+      animation: madeAnimation(),
     };
   }
 
@@ -1734,7 +1823,7 @@
     if (handedAlt.has(path)) return handedAlt.get(path);
     const count = thread?.slides?.length ?? 0;
     if (thread?.sheet === path) return altSuggestion({ role: 'sheet', count });
-    if (thread?.map === path) return altSuggestion({ role: 'map', count });
+    if (thread?.map === path || thread?.animation === path) return altSuggestion({ role: 'map', count });
     const proof = /^proofs\/([^/]+)\.png$/.exec(path)?.[1];
     if (proof) return altSuggestion({ role: 'proof', description: await proofSentence(proof, path) });
     if (firstMedia.includes(path)) return altSuggestion({ role: 'start', kind, name: postTitle, date });
@@ -2161,6 +2250,7 @@
   async function loadDraft(name) {
     if (!caseState.current) return;
     const run = ++postRun;
+    stopFilming();
     opening = true;
     try {
       const doc = await api.get(`/api/cases/${caseState.current.id}/drafts/${encodeURIComponent(name)}`);
@@ -2333,6 +2423,7 @@
     appliedPostTemplate = null;
     defaultDeclined = false;
     postRun += 1;
+    stopFilming();
     opening = false;
     writtenKey = null;
     previewing = false;
@@ -3143,7 +3234,10 @@
             {#snippet recapPicture()}
               <RecapMap caseId={caseState.current?.id ?? ''} video={thread.video} slides={thread.slides}
                 recap={thread.recap} options={thread.mapOptions} live={thread.mapLive}
+                animated={thread.animated} film={madeAnimation() ? mediaHref(thread.animation) : ''} filming={thread.filming}
+                refused={thread.animated && !goesAnimated() ? thread.stillWhy : ''}
                 onrecap={setRecap} onoptions={setMapOptions} onlive={() => (thread.mapLive = true)}
+                onanimated={setAnimated} onmake={makeAnimationNow} onstop={stopFilming}
                 onpreview={(url) => (recapShown = url)} />
             {/snippet}
             <VideoThreadPanel title={thread.video ? videoName(thread.video, titleByPath.get(thread.video)) : ''}
@@ -3359,10 +3453,10 @@
             <!-- the recap's map, made when the thread needs its picture -->
             <div class="media-attach first-media" data-testid="recap-map-pending">
               {#if thread.mapState === 'making'}
-                <span class="map-making" role="status"><Icon name="satellite" size={13} /> Making the map…</span>
+                <span class="map-making" role="status"><Icon name="satellite" size={13} /> {thread.filming ? 'Making the animated map…' : 'Making the map…'}</span>
               {:else}
                 <span class="attach-chip" title="Made and filed in Media when you publish, copy or download the thread">
-                  <Icon name="satellite" size={12} /> Recap map
+                  <Icon name="satellite" size={12} /> {goesAnimated() ? 'Animated recap map' : 'Recap map'}
                 </span>
                 <button class="btn btn-ghost btn-sm" onclick={downloadRecapMap} title="Make the map and download it">
                   <Icon name="download" size={13} /> Download
