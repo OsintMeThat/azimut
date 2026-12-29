@@ -12,7 +12,7 @@ import { areaAt, orthographic, ringsOf } from '../plate/globe2d.js';
 
 const RAD = Math.PI / 180;
 /** The least and the most of the world a locator shows, as the half height of its box over the earth's radius. */
-const LEAST = Math.sin(5 * RAD);
+const LEAST = Math.sin(3.5 * RAD);
 const MOST = Math.sin(40 * RAD);
 /** The most round islands far from any land, as in the Pacific: the whole face of the globe across the box. */
 const GLOBE = 0.8;

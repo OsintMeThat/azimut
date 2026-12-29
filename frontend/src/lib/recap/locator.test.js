@@ -51,7 +51,7 @@ describe('the view', () => {
   it('leaves out a country\'s far islands and keeps a small one readable', () => {
     // France from Paris: Europe, not Guiana
     expect(half(region(48.85, 2.35))).toBeLessThan(12);
-    expect(half(region(49.8, 6.1))).toBeCloseTo(5, 5);
+    expect(half(region(49.8, 6.1))).toBeCloseTo(3.5, 5);
     // the largest is held to what an inset can show
     expect(half(region(61, 90))).toBeLessThanOrEqual(40.001);
   });
