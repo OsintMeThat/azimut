@@ -524,6 +524,32 @@ def test_the_scenes_name_each_frame_a_proof_lays_out(client, tmp_path):
     ))]
 
 
+@needs_ffmpeg
+def test_a_proof_on_a_video_names_its_unmarked_footage(client, tmp_path):
+    """What a thread's recap map shows of a place: the frame its proof was read on."""
+    cid = _case(client)
+    video = _video(client, cid, tmp_path)
+    other = _video(client, cid, tmp_path, "other.mp4", pattern="testsrc2")
+    photo = _upload_png(client, cid)
+    early, late, spare = (_cut(client, cid, video, t) for t in (0.5, 2.5, 3.5))
+    # a photo and another clip's frame lead: neither is this video's footage
+    _proof(client, cid, "Depot", photo, early, late)
+    _proof(client, cid, "Gate", late, _cut(client, cid, other, 1.0))
+    collage = client.post(f"/api/cases/{cid}/inspect/compose", json={"width": 128, "height": 48, "nodes": [
+        {"src": {"path": path}, "quad": [[x, 0], [x + 64, 0], [x + 64, 48], [x, 48]]} for path, x in ((early, 0), (late, 64))
+    ]})
+    assert collage.status_code == 200, collage.text
+    wide = collage.json()["item"]["path"]
+    _proof(client, cid, "Yard", wide, spare)
+
+    rows = {s["proof"]: s["footage"] for s in _scenes(client, cid, video)["scenes"]}
+    # a single frame rather than the stitched picture beside it
+    assert rows == {"Depot": early, "Gate": late, "Yard": spare}
+    # the collage when it is all there is
+    _proof(client, cid, "Yard", wide)
+    assert next(s for s in _scenes(client, cid, video)["scenes"] if s["proof"] == "Yard")["footage"] == wide
+
+
 # -- the video and the draft a proof's scene names ----------------------------------------
 
 

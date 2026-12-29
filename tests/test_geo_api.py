@@ -475,6 +475,31 @@ def test_suggest_honors_the_limit_and_survives_an_empty_query(client):
     assert blank == {"coords": None, "cities": [], "attribution": None}
 
 
+# -- /api/geo/towns: what a recap map names on its ground, offline by construction -----
+
+
+def test_towns_answers_a_box_from_the_gazetteer_without_touching_the_network(client, monkeypatch):
+    def explode(*args, **kwargs):
+        raise AssertionError("a map's towns come with the app")
+
+    monkeypatch.setattr(geo.httpx, "get", explode)
+
+    body = client.get("/api/geo/towns", params={"west": 44, "south": 15, "east": 46, "north": 17, "limit": 40}).json()
+    assert set(body["towns"][0]) == {"name", "country", "lat", "lon", "population"}
+    # named as a map prints them, with the credit their source asks for
+    assert "Al Hazm" in {town["name"] for town in body["towns"]}
+    assert {town["country"] for town in body["towns"]} == {"Yemen"}
+    assert "GeoNames" in body["attribution"] and "CC BY 4.0" in body["attribution"]
+
+
+def test_towns_of_an_empty_box_need_no_credit_and_a_box_off_the_earth_is_refused(client):
+    sea = {"west": -40, "south": -40, "east": -38, "north": -38}
+    assert client.get("/api/geo/towns", params=sea).json() == {"towns": [], "attribution": None}
+    assert client.get("/api/geo/towns", params={**sea, "north": 91}).status_code == 422
+    assert client.get("/api/geo/towns", params={**sea, "limit": 1000}).status_code == 422
+    assert client.get("/api/geo/towns", params={"west": 1}).status_code == 422
+
+
 # -- /api/geo/places: the slow layer, dropped rather than queued -----------------------
 
 

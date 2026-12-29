@@ -713,7 +713,23 @@ def clip_file(case: Case, clip: Any) -> dict[str, Any] | None:
     }
 
 
-def _proof_row(lookup: Lookup, name: str, spec: dict[str, Any], scene: dict[str, Any]) -> dict[str, Any]:
+def footage_panel(case: Case, spec: dict[str, Any], video: str, origins: Origins) -> str | None:
+    """The first panel of a proof cut from this video, as its own file with none of the
+    proof's marks: the picture of the place a thread's recap map shows. A single frame
+    before a collage, which is wide and stitched. None when the proof lays none out."""
+    cut = [src for src in _panel_sources(spec) if src in origins and origins[src][0] == video and _existing(case, src)]
+    if len(cut) < 2:
+        return cut[0] if cut else None
+    collages = {
+        item["path"] for item in case.media_items_by_paths(cut)
+        if isinstance(item.get("source"), dict) and item["source"].get("op") == COLLAGE_OP
+    }
+    return next((src for src in cut if src not in collages), cut[0])
+
+
+def _proof_row(
+    lookup: Lookup, name: str, spec: dict[str, Any], scene: dict[str, Any], footage: str | None = None
+) -> dict[str, Any]:
     case = lookup.case
     proof = lookup.proof(layout.proof_spec_rel(name))
     attrs = (proof or {}).get("attrs") or {}
@@ -743,6 +759,8 @@ def _proof_row(lookup: Lookup, name: str, spec: dict[str, Any], scene: dict[str,
         "abandoned": abandoned,
         "png": _existing(case, layout.proof_export_rel(name)),
         "thumb": thumb,
+        # the footage it was read on, unmarked (`footage_panel`)
+        "footage": footage,
         "when": spec.get("when") or None,
         "when_zone": zone if isinstance(zone, str) and zone else None,
         "description": spec.get("description") or None,
@@ -1112,7 +1130,7 @@ def video_scenes(
         if scene is None:
             continue
         if scene["video"] == video:
-            scenes.append(_proof_row(lookup, name, spec, scene))
+            scenes.append(_proof_row(lookup, name, spec, scene, footage_panel(case, spec, video, origins)))
 
     work = works.get(video) if works is not None else (inspectwork.find_work(case, video) or {}).get("spec")
     drafts = [d for d in (work or {}).get("scenes") or [] if isinstance(d, dict)]

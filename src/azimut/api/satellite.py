@@ -1408,6 +1408,34 @@ def suggest_offline(
     }
 
 
+@router.get("/geo/towns")
+def towns_in_box(
+    west: float = Query(ge=-180, le=180),
+    south: float = Query(ge=-90, le=90),
+    east: float = Query(ge=-180, le=180),
+    north: float = Query(ge=-90, le=90),
+    limit: int = Query(default=40, ge=1, le=100),
+) -> dict[str, Any]:
+    """The towns of a box from the bundled gazetteer, the largest first, named as a
+    printed map writes them: what a video thread's recap map prints on its ground.
+    Offline by construction. ``west`` past ``east`` crosses the 180th meridian.
+    """
+    found = cities.within(west, south, east, north, limit)
+    return {
+        "towns": [
+            {
+                "name": cities.map_name(city["name"]),
+                "country": city["country_name"],
+                "lat": city["lat"],
+                "lon": city["lon"],
+                "population": city["population"],
+            }
+            for city in found
+        ],
+        "attribution": cities.ATTRIBUTION if found else None,
+    }
+
+
 @router.get("/geo/places")
 def suggest_places(q: str, limit: int = Query(default=5, ge=1, le=10)) -> dict[str, Any]:
     """Geocoder matches for a partial place name: the slow layer under `/geo/suggest`.

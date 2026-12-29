@@ -158,6 +158,48 @@ def nearest(lat: float, lon: float, *, within_km: float = 100.0) -> dict[str, An
     }
 
 
+#: Marks a transliteration of Arabic puts on a letter and an English map leaves off: the
+#: bar over a long vowel, the half rings, and the dot or cedilla under a consonant. A name
+#: spelled with its own letters (Málaga, Şanlıurfa, Łódź) keeps them: a cedilla under an s
+#: goes only beside another of these marks.
+_MACRON = "\u0304"
+_UNDER = frozenset("\u0323\u0327\u0331")
+_RINGS = frozenset("\u2018\u02bf\u02bb\u0060")
+
+
+def map_name(name: str) -> str:
+    """A city's name as a printed map writes it: ``Al Ḩazm`` reads ``Al Hazm``."""
+    chars = unicodedata.normalize("NFD", name)
+    pairs = list(zip(" " + chars, chars))
+    marked = {i for i, (base, char) in enumerate(pairs) if char in _RINGS or char == _MACRON or (char in _UNDER and base in "DHTZdhtz")}
+    # a dot below is Vietnam's too, so it goes with the others alone
+    kept = [
+        char for i, (base, char) in enumerate(pairs)
+        if i not in marked and not (marked and char in _UNDER and base in "Ss")
+    ]
+    return unicodedata.normalize("NFC", "".join(kept)).strip()
+
+
+def within(west: float, south: float, east: float, north: float, limit: int = 40) -> list[dict[str, Any]]:
+    """The cities of a box, the largest first: what a map drawn offline can name. A box
+    whose west is past its east crosses the 180th meridian."""
+    if limit <= 0 or south > north:
+        return []
+    cells = _grid()
+    rows = _rows or []
+    found: list[int] = []
+    for (cell_lat, _cell_lon), held in cells.items():
+        if cell_lat + 1 < south or cell_lat > north:
+            continue
+        for row in held:
+            parts = rows[row].split("\t")
+            lat, lon = float(parts[4]), float(parts[5])
+            if south <= lat <= north and (west <= lon <= east if west <= east else lon >= west or lon <= east):
+                found.append(row)
+    # the file is written largest first, so a row's position is its rank
+    return [_unpack(rows[row]) for row in sorted(found)[:limit]]
+
+
 def _km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     p1, p2 = math.radians(lat1), math.radians(lat2)
     dp, dl = p2 - p1, math.radians(lon2 - lon1)
