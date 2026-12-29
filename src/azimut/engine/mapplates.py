@@ -877,76 +877,98 @@ def has_sound(path: Path) -> bool:
     return bool(answer.stdout.strip())
 
 
+#: Everything drawn in a video goes to one set of colours, HD video's, and the file says so.
+#: A picture is a JPEG or a PNG and a clip is whatever filmed it: laid over one another as
+#: they came, a clip's reds and greens would shift where it starts. Rounded, not cut, or
+#: every picture would come out a shade darker.
+IN_COLOURS = "flags=bicubic+accurate_rnd:out_color_matrix=bt709:out_range=tv"
+SAY_COLOURS = "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+#: How a video is written: a piece that joins the others as it is, a video in one go, and
+#: a piece written once more in it, quick to make and losing next to nothing.
+WRITTEN = ("-c:v", "libx264", "-threads", VIDEO_THREADS, "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p")
+PASSING = ("-c:v", "libx264", "-threads", VIDEO_THREADS, "-preset", "ultrafast", "-crf", "8", "-pix_fmt", "yuv420p")
+#: How the sound of a video is written.
+SOUND_OUT = ("-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2")
+#: The silence a beat or a transition carries, so every piece of a video holds the same two tracks and they join.
+SILENCE = "anullsrc=channel_layout=stereo:sample_rate=48000"
+
+
 def beat_command(exe: str, still: Path, seconds: float, clips: list[tuple[ClipOut, Path, bool]], over: Path | None,
-                 target: Path) -> list[str]:
+                 target: Path, *, mute: bool = False) -> list[str]:
     """The ffmpeg line making one beat: the frame held, each clip run in its box, what stands over them, and sound.
 
     `clips` are `(clip, file, sounds)`, `sounds` true when the clip's sound is asked for and
     the file has one; every beat carries a stereo track, silent when none sounds, so the
-    beats join without a new encode. The frame and what stands over the clips are each
+    beats join without a new encode. `mute` is for a video with no sound track at all, whose
+    pieces are written once more as one (`sequence_mp4`). The frame and what stands over the clips are each
     decoded once and held (`tpad`), rather than read again at every frame of the beat.
     """
     held = f"{seconds:.3f}"
     hold = f"tpad=stop_mode=clone:stop_duration={held}"
     command = [exe, "-hide_banner", "-loglevel", "error", "-y",
-               "-threads", VIDEO_THREADS, "-framerate", str(VIDEO_FPS), "-i", str(still),
-               "-f", "lavfi", "-t", held, "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
+               "-threads", VIDEO_THREADS, "-framerate", str(VIDEO_FPS), "-i", str(still)]
+    if not mute:
+        command += ["-f", "lavfi", "-t", held, "-i", SILENCE]
+    first = 1 if mute else 2
     for clip, file, _ in clips:
         # a GIF loops for as long as its clip runs, as a browser plays it
         loop = ["-ignore_loop", "0"] if file.suffix.lower() == ".gif" else []
         command += ["-threads", VIDEO_THREADS, *loop, "-ss", f"{clip.start:.3f}", "-t", f"{clip.end - clip.start:.3f}", "-i", str(file)]
     if over is not None:
         command += ["-threads", VIDEO_THREADS, "-framerate", str(VIDEO_FPS), "-i", str(over)]
-    graph = [f"[0:v]{hold},{EVEN_SIDES},setsar=1[b0]"]
-    for index, (clip, _, _) in enumerate(clips):
+    graph = [f"[0:v]scale={IN_COLOURS},format=yuv420p,{hold},{EVEN_SIDES},setsar=1[b0]"]
+    for index, (clip, file, _) in enumerate(clips):
         x, y, width, height = clip.box
-        fitted = (f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}" if clip.fit == "cover"
-                  else f"scale={width}:{height}:force_original_aspect_ratio=decrease")
-        graph.append(f"[{index + 2}:v]fps={VIDEO_FPS},{fitted},setsar=1[c{index}]")
+        fitted = (f"scale={width}:{height}:force_original_aspect_ratio=increase:{IN_COLOURS},crop={width}:{height}" if clip.fit == "cover"
+                  else f"scale={width}:{height}:force_original_aspect_ratio=decrease:{IN_COLOURS}")
+        # a GIF keeps what is see-through in it
+        kept = "yuva420p" if file.suffix.lower() == ".gif" else "yuv420p"
+        graph.append(f"[{index + first}:v]fps={VIDEO_FPS},{fitted},format={kept},setsar=1[c{index}]")
         graph.append(f"[b{index}][c{index}]overlay=x={x}+({width}-w)/2:y={y}+({height}-h)/2:eof_action=repeat[b{index + 1}]")
     last = len(clips)
     if over is not None:
-        graph.append(f"[{len(clips) + 2}:v]{hold}[o]")
+        graph.append(f"[{len(clips) + first}:v]scale={IN_COLOURS},format=yuva420p,{hold}[o]")
         graph.append(f"[b{last}][o]overlay=0:0[b{last + 1}]")
         last += 1
-    graph.append(f"[b{last}]format=yuv420p[v]")
-    sounded = [index for index, (_, _, sounds) in enumerate(clips) if sounds]
+    graph.append(f"[b{last}]format=yuv420p,{SAY_COLOURS}[v]")
+    sounded = [] if mute else [index for index, (_, _, sounds) in enumerate(clips) if sounds]
     for index in sounded:
-        graph.append(f"[{index + 2}:a]volume={clips[index][0].volume:.2f},aresample=48000,aformat=channel_layouts=stereo[a{index}]")
+        graph.append(f"[{index + first}:a]volume={clips[index][0].volume:.2f},aresample=48000,aformat=channel_layouts=stereo[a{index}]")
     if len(sounded) > 1:
         graph.append("".join(f"[a{index}]" for index in sounded) + f"amix=inputs={len(sounded)}:duration=longest[am]")
         graph.append(f"[am]apad=whole_dur={held}[a]")
     elif sounded:
         graph.append(f"[a{sounded[0]}]apad=whole_dur={held}[a]")
-    command += ["-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]" if sounded else "1:a", "-t", held,
-                "-r", str(VIDEO_FPS), "-c:v", "libx264", "-threads", VIDEO_THREADS, "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2", str(target)]
+    command += ["-filter_complex", ";".join(graph), "-map", "[v]", *([] if mute else ["-map", "[a]" if sounded else "1:a"]), "-t", held,
+                "-r", str(VIDEO_FPS), *(PASSING if mute else (*WRITTEN, *SOUND_OUT)), str(target)]
     return command
 
 
-def tween_command(exe: str, pattern: Path, start: int, count: int, target: Path) -> list[str]:
+def tween_command(exe: str, pattern: Path, start: int, count: int, target: Path, *, mute: bool = False) -> list[str]:
     """The ffmpeg line making a transition: `count` of its frames (`pattern`, from `start`) at `TWEEN_FPS`, over silence.
 
-    Encoded as a beat is, so the two join without a new encode.
+    Encoded as a beat is, `mute` or not, so the two join without a new encode.
     """
-    held = f"{count / TWEEN_FPS:.3f}"
+    # down to the millisecond: rounded up, 0.667 s would take a frame of the next transition
+    held = f"{count * 1000 // TWEEN_FPS / 1000:.3f}"
     # the frames are counted on the way in, at their own rate: out at the video's, there are more of them
     return [exe, "-hide_banner", "-loglevel", "error", "-y",
             "-threads", VIDEO_THREADS, "-framerate", str(TWEEN_FPS), "-start_number", str(start), "-t", held, "-i", str(pattern),
-            "-f", "lavfi", "-t", held, "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
-            "-filter_complex", f"[0:v]{EVEN_SIDES},setsar=1,format=yuv420p[v]", "-map", "[v]", "-map", "1:a",
-            "-t", held, "-r", str(VIDEO_FPS), "-c:v", "libx264", "-threads", VIDEO_THREADS, "-preset", "veryfast", "-crf", "20",
-            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2", str(target)]
+            *([] if mute else ["-f", "lavfi", "-t", held, "-i", SILENCE]),
+            "-filter_complex", f"[0:v]{EVEN_SIDES},setsar=1,scale={IN_COLOURS},format=yuv420p,{SAY_COLOURS}[v]", "-map", "[v]", *([] if mute else ["-map", "1:a"]),
+            "-t", held, "-r", str(VIDEO_FPS), *(PASSING if mute else (*WRITTEN, *SOUND_OUT)), str(target)]
 
 
-def sequence_mp4(root: Path, beats: list[Beat], files: dict[str, Path], kept: Kept) -> bytes:
+def sequence_mp4(root: Path, beats: list[Beat], files: dict[str, Path], kept: Kept, *, mute: bool = False) -> bytes:
     """A video of a plate's days and steps: each beat its frame held, its clips running in their boxes.
 
     The pictures are already `kept` in `root` by `keep_frame`: a frame per beat, what
     stands over the clips and the transitions' frames (`t0000` onward, in one format).
     `files` are the case's videos the clips name, already found inside the case. Each
     beat is made on its own, after the transition it opens on when it has one, then the
-    beats are joined as they are.
+    beats are joined as they are. `mute` makes it with no sound track, silent included, its
+    pieces written once more as a single video: each would start on a whole picture of its
+    own, which a map held for a dozen beats pays for in size and shows as a blink.
     """
     exe = _ffmpeg()
     sounds: dict[str, bool] = {}
@@ -954,24 +976,25 @@ def sequence_mp4(root: Path, beats: list[Beat], files: dict[str, Path], kept: Ke
     for index, beat in enumerate(beats):
         if beat.tween is not None:
             lead = root / f"w{index:04d}.mp4"
-            _run(tween_command(exe, root / f"t%04d{kept.tweens[0].suffix}", beat.tween[0], beat.tween[1], lead),
+            _run(tween_command(exe, root / f"t%04d{kept.tweens[0].suffix}", beat.tween[0], beat.tween[1], lead, mute=mute),
                  "the video took too long to make", "ffmpeg could not make the video")
             listing.append(f"file '{lead.name}'")
         still = kept.frames[index]
         clips = []
         for clip in beat.clips:
             file = files[clip.src]
-            if clip.sound and clip.src not in sounds:
+            if clip.sound and not mute and clip.src not in sounds:
                 sounds[clip.src] = has_sound(file)
             clips.append((clip, file, clip.sound and sounds.get(clip.src, False)))
         target = root / f"b{index:04d}.mp4"
         over = kept.overs[beat.over] if beat.over is not None and beat.clips else None
-        _run(beat_command(exe, still, beat.seconds, clips, over, target), "the video took too long to make", "ffmpeg could not make the video")
+        _run(beat_command(exe, still, beat.seconds, clips, over, target, mute=mute), "the video took too long to make", "ffmpeg could not make the video")
         listing.append(f"file '{target.name}'")
     (root / "beats.txt").write_text("\n".join(listing) + "\n", encoding="utf-8")
     result = root / "plate.mp4"
-    _run([exe, "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(root / "beats.txt"),
-          "-c", "copy", "-movflags", "+faststart", str(result)], "the video took too long to join", "ffmpeg could not join the video")
+    joined = ("-vf", SAY_COLOURS, "-r", str(VIDEO_FPS), *WRITTEN) if mute else ("-c", "copy")
+    _run([exe, "-hide_banner", "-loglevel", "error", "-y", "-threads", VIDEO_THREADS, "-f", "concat", "-safe", "0", "-i", str(root / "beats.txt"),
+          *joined, "-movflags", "+faststart", str(result)], "the video took too long to join", "ffmpeg could not join the video")
     return result.read_bytes()
 
 

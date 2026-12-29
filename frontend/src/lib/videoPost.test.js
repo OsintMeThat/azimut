@@ -138,6 +138,12 @@ describe('the video', () => {
     expect(videoLink(null)).toBe('');
   });
 
+  it('carries the map as its picture, or as its video once it is animated', () => {
+    const first = (extra) => { const { posts: [post] } = thread('recap', { recap: 'map', ...extra }); return [post.key, post.mediaType, post.mediaPaths]; };
+    expect(first({ map: 'media/recap.jpg' })).toEqual(['recap', 'images', ['media/recap.jpg']]);
+    expect(first({ map: 'media/recap.jpg', animation: 'media/recap.mp4' })).toEqual(['recap', 'video', ['media/recap.mp4']]);
+  });
+
   it('waits for the sheet: the recap carries nothing until it is filed', () => {
     const [recap] = thread('recap', { sheet: null }).posts;
     expect([recap.mediaType, recap.mediaPaths]).toEqual(['none', []]);

@@ -5,8 +5,8 @@
  * the outline, coarse at that scale, reads as a light falling off and never as a
  * border laid beside the ground's own.
  *
- * The areas whose sovereignty is disputed and that touch the country (Crimea for
- * Ukraine as for Russia) stand half lit, dotted round: neither in nor out.
+ * The areas whose sovereignty is disputed and that touch the country (Western Sahara for
+ * Morocco as for Mauritania) stand half lit, dotted round: neither in nor out.
  */
 import { areaAt, ringsOf } from './globe2d.js';
 

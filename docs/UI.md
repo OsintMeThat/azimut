@@ -6873,36 +6873,101 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
   recap and the video's post take the order's own start, or for Your order the words
   they had in it. The mention and the Source
   field (the video's link) are the only fields; the places bring theirs. **No picture
-  prints a title**: the sheet and the map show numbers (the sheet its times too), and
-  `#scenes` is their legend. The contact sheet is drawn in the browser from the places'
+  prints a title**: the sheet and the map show numbers and times, and `#scenes` is
+  their legend. The contact sheet is drawn in the browser from the places'
   saved pictures, 1600 × 900, numbered as `#scenes` numbers the places, and filed in
   Media as made from the video (`POST /cases/{id}/scenes/sheet`; the same picture is
   one file). A thread holds 21 posts and says how many places it leaves out, and the
   kind's default template gives its order and words.
-- **The recap picture.** While the thread has a recap, **Recap picture** picks **Map** or **Proofs
-  sheet**. Map is the default when the places stand apart: two places or more, more than
-  30 m apart; else the sheet stays, and the column says *These places are too close
-  together for a map, so the recap shows the proofs sheet.* The map (`lib/recapMap.js`)
-  is 1600 × 900, framed by itself on every place, each a numbered pin in the number and
-  the colour `#scenes` and the strip give it, with a small scale bar (a thin line and its
-  length, haloed rather than boxed, in the bottom left corner) and the imagery's credit,
-  always, and no title. It has no north arrow: it is always north up. It is drawn as Map plate draws a page
-  (`lib/plate/draw.js` `drawPage`, its credits from `lib/plate/credits.js`), the ground
-  laid from the app's tiles (`/api/tiles`, five at a time). Its choices, each redrawn at
-  once on a small preview (480 × 270, a dozen tiles or so): **Background**, Satellite
-  (Esri World Imagery, the app's default basemap) or Map (OpenStreetMap); **Line in
-  video order**, a dashed line from place to place, off by default; **Signature** and
-  **Azimut mark**, on when the analyst's default proof style carries them: the signature
-  where that style puts it, a proof's margin above the credit (the scale moves to the
-  bottom right corner when it takes the bottom left), the mark small in the top right
-  corner; the signature needs a logo or a handle, and says to set them in Settings →
-  Publishing.
+- **The recap picture.** While the thread has a recap, **Recap picture** picks **Map**,
+  **With scenes** or **Proofs sheet**. Map is the default when the places stand apart: two
+  places or more, more than 30 m apart; else the sheet stays, and the column says *These
+  places are too close together for a map, so the recap shows the proofs sheet.* The map
+  (`lib/recapMap.js`) is 1600 × 900, always north up, with no title.
+  - **The places.** Every place is one small red dot on its exact spot, whatever its
+    scene's colour, and beside it a label: the number `#scenes` gives it on a white slip,
+    then its time in the video (`0:18–0:49`, `+1` for a further moment, no time for the
+    whole video). The number always stands next to its dot, so a label on the left reads
+    time first. No label covers another, a dot, the scale, the credit or the signature:
+    one with no room beside its dot stands off on a thin leader (`recap/labels.js`), and
+    where a crowd leaves no room for times, and always past 40 places, the numbers stand
+    alone. Any number of places is laid out in a third of a second or less.
+  - **The loupe.** Places less than 56 pixels apart are a group: the map outlines their
+    spot with their numbers, and a loupe in a free corner shows them apart on its own
+    closer ground, with its own scale, tied to the outline by two lines. Any place its
+    ground reaches is in it. Two loupes at most, for the fullest groups; the places of a
+    further group keep their labels on the map, on leaders. No loupe where it would show
+    less than 1.4 zooms more, as where the imagery ends: how deep it goes there is
+    looked up first (`/api/tiles/…?climb=false`), and no ground is drawn from tiles
+    magnified past it.
+  - **Where it is.** A locator in a free corner: the country among its neighbours from Map
+    plate's bundled outlines (`lib/plate/world.json`), its name, and the spot, or the
+    map's own outline when that is large enough to draw. Round islands it widens until
+    some land shows, and it comes nearer to a country with a piece as small as Gaza.
+    Countries are drawn as the globe inset draws them: Ukraine whole with Crimea and the
+    Donbas, an area whose status is open in no country's colour. The country is the one
+    the case holds for the place, else the nearest town's; on the Golan, which the
+    geocoder puts in Israel, it is Syria. One the outlines do not have (Singapore, Monaco,
+    Malta) is its name and the spot among its neighbours, no other lit for it. On
+    satellite, up to five towns are named; a map that names none points at the nearest one
+    past its edge, with how far it is from the places (*Al Hazm 49 km*, up to 150 km), and
+    at the next one (75 km) when it lies another way. No town is pointed at past a nearer
+    one that is not said. They come from the app's own gazetteer (`GET /api/geo/towns`:
+    the largest of the ground round the places, and the dozen nearest their middle),
+    written as an English map does, and are credited when one is named. The Map ground
+    names its own.
+  - **The ground** is calmed so the marks stand out: imagery held between two
+    brightnesses, its whites under the labels' and a flat desert given some relief,
+    OpenStreetMap paled (`recap/ground.js`). The credit is always printed,
+    small and haloed, at the bottom right.
+  - **With scenes** is the same map as the whole ground with a picture of each place round
+    it, tied to its dot, its number and time over it, for up to six places; past six it is
+    disabled and its title says how many the video has. It takes places that share a spot
+    too. The picture is the raw footage: the first panel of the proof cut from the video,
+    a single frame before a collage (`footage` in `GET /scenes`), else the video's frame
+    at the place's first moment. They all take one shape, the footage's, between 4:5 and
+    16:9. A place with no picture keeps its dot and its label.
+  - **What a proof hides stays hidden.** A blur box, a box or an ellipse filled at half or
+    more, a crop and a cut are drawn on that footage as the proof draws them, with Geo
+    Proof's own blur (`footage_hides` in `GET /scenes`, `recap/hidden.js`). Where that
+    cannot be done, a filled box free on the page or a file replaced since, the place has
+    no picture: never the raw one, nor a frame of the video. The animation shows such a
+    place still, since what is hidden moves, and a line under **Animated** names it. A mark
+    on a map capture and a picture laid over another hide nothing of the footage.
+  - **Its choices**, each redrawn at once on a small preview (480 × 270, a dozen tiles or
+    so): **Background**, Satellite (Esri World Imagery, the app's default basemap) or Map
+    (OpenStreetMap); **Line in video order**, a dashed line from place to place, off by
+    default; **Signature** and **Azimut mark**, on when the analyst's default proof style
+    carries them: the signature where that style puts it, a proof's margin above the
+    credit (the scale moves to the bottom right corner when it takes the bottom left),
+    the mark small in the top right corner; the signature needs a logo or a handle, and
+    says to set them in Settings → Publishing.
+  - **Animated**, off by default, posts the same map as a short video in place of the
+    picture: the country with a red dot where the places are and its name, one flight
+    down to their ground, the places landing in the video's order, each with a few
+    seconds of its own passage in its picture when the map has its scenes, from half a
+    second in, past the cut a scene often opens on, then the map as it is without it,
+    held two seconds and the last frame of the video (`recap/timeline.js`). It is an MP4 of 1600 × 900 at 30 frames a second with no
+    sound, about 14 seconds and never more than 20: past what fits, places land a few
+    at a time. The signature, the mark and the credit stand on it all along. Where the
+    country is not known, or the map is about as wide as it, it starts on the places'
+    ground.
+
+  It is laid out as plain data first (`recap/layout.js`, `recap/scenes.js`), then drawn
+  from that plan (`recap/draw.js`), its tiles asked five at a time. The animation is that
+  plan drawn at each moment (`lib/recapAnimation.js`), one frame at a time, sent as Map
+  plate's exports send theirs and made into the video by the same code, one video at a
+  time: it waits for a Map plate being played out, and a plate waits for it
+  (`lib/videoTurn.js`). The flight (`recap/flight.js`) goes over
+  the same imagery at a few heights, seven at most and a dozen or so tiles each, the
+  drawn country laid flat under it so its borders meet the ground; without one of those
+  tiles, the country gives way to the map with a plain cross-fade.
   **Local first**: the preview is drawn on a plain ground, no tile asked, until the
-  analyst presses **Show the map**, picks Map or picks a ground, or a press makes the
-  map. The preview is what goes
-  out, and there is no button to make the map: it is drawn whole and filed in Media as
+  analyst presses **Show the map**, picks a map or a ground, or a press makes the map;
+  its towns, outlines and pictures are the app's and the case's own, so they show
+  before. The preview is what goes out, and there is no button to make the map: it is drawn whole and filed in Media as
   made from the video (`POST /cases/{id}/scenes/map`, *convoy recap map.jpg*) when the
-  thread needs its picture and no map made matches its choices, on **Publish** (before
+  thread needs its picture and no map made is of its places and choices, on **Publish** (before
   the hand-off to the extension), the recap's **Copy**, **Copy all** and the recap's
   **Download**. Until then the recap shows *Recap map* with Download, then *Making the
   map…*, and the action goes on with the map on the recap. The words of a Copy are
@@ -6911,22 +6976,36 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
   press when the browser no longer lets the page open a tab. A map that cannot be drawn
   whole (a tile that did not load leaves a hole) stops the action with one sentence
   (*The recap map could not be made, so X was not opened.*) and **Copy report**:
-  nothing is opened or handed over without it. A choice changed files nothing: the
-  recap waits for a map made for it, and gets the one made before back when the choice
-  is undone; the same choices made again are one file. A draft keeps the `map` only
-  while it is the one its choices draw. A thread saved before the map opens on its
-  sheet. **When the video is over the
+  nothing is opened or handed over without it, and the proofs sheet is waited for and
+  said the same way. A recap whose picture was taken off goes with a line saying so. A
+  choice changed files nothing: the recap waits for a map made for it, and gets the one
+  made before back when the choice is undone; changed while a press waits, what stands
+  is what is made. **The places are read again** when Post is come back to and at each of
+  these presses: one timed, moved, blurred or added since is in the words and on a new
+  map. What a map was made of is kept with it as a key (`recapKey`: the choices, each
+  place's number, time, point and country, its picture with the scenes, and the drawing's
+  version), so a draft whose map has another key, or none, makes it again at the press,
+  the old file staying in Media. A thread saved before the map opens on its
+  sheet. **An animated map** is made on the same presses, or on its own **Make it now** to
+  be seen first, and then plays in the preview's place. While it is made the line says
+  what it is drawing and how far it is, with **Stop**, heard at the next tile or frame,
+  which ends the press too and files nothing, nor does a tab closed meanwhile; a choice
+  changed meanwhile starts it over. It is filed in Media beside the map
+  (`POST /cases/{id}/scenes/animation`, *convoy animated map.mp4*) and goes out as the
+  recap's video. One that cannot be made (no ffmpeg, a video of the case that cannot be
+  read, a tile that did not load) says why under the choice, with **Try again**, and the
+  recap carries the picture, so the thread never waits for it. **When the video is over the
   platform's limit** (`lib/videoLimits.js`: *This video runs 24:10, and X takes 20 minutes
   from a free account.*), the column offers the clip a place cut for its post, one per
   thread on the video's post, else its link (with **Cut for the post** named as the way
   to make one); **Post the whole video** goes back. Nothing is cut or re-encoded there.
   The draft keeps `kind: 'video'`, `video`, `title`, `order`, the texts beside `body`
   (`posts`), `first`, and the `sheet`, `clip` or `link` it uses, `recap: 'map'` with its
-  `mapOptions` (`background`, `line`, `signature`, `mark`) and the `map` made for them,
-  each post its `key`
-  (`video`, `place:<proof>`) and `edited`. It saves itself, opens, is marked posted,
-  deleted with Undo and handed to the extension, its files on each post, like any
-  thread. It goes out with Publish only: Reply under the source is a geolocation's.
+  `mapOptions` (`background`, `scenes`, `line`, `signature`, `mark`) and the `map` last
+  made with its `mapKey`, `animated` when it is and the `animation` with its
+  `animationKey`, each post its `key` (`video`,
+  `place:<proof>`) and `edited`. It saves itself, opens, is marked posted, deleted with
+  Undo and handed to the extension, its files on each post, like any thread. It goes out with Publish only: Reply under the source is a geolocation's.
 - **The extension window** says once, on arriving in Post without the capture
   extension, why it is worth having here: it fills the whole thread in X or Bluesky,
   pictures included, and can reply under the source post or capture it into the case.
@@ -8251,13 +8330,17 @@ the map then draws in their place; Undo puts them back on the plate.
 An inset's **Drawn as a globe** draws it as a small globe turned to its map's middle,
 from Natural Earth's countries (public domain, shipped with the app): the sea, the
 land, the country the map looks at in the accent, a ring and a dot where it looks.
-Natural Earth draws a country as it is held, so the areas one country holds and
-another claims (Crimea, the Donbas, Abkhazia and the others it lists) are drawn
-apart, dotted round: none takes the colour of the country holding it, and a map
-looking at one picks out the area itself. It covers its disc only: the corners of
-its box show the map under it, and what is drawn on that map runs on under them. It
-has no zoom and no frame of its own, its rim being one, and it does not count among
-the plate's eight maps.
+Each country is drawn whole, whoever holds the ground: Crimea and the Donbas in
+Ukraine, Abkhazia and South Ossetia in Georgia, Transnistria in Moldova, the north of
+Cyprus in Cyprus, Somaliland in Somalia, Nagorno-Karabakh in Azerbaijan, the Golan in
+Syria, Gaza with the West Bank in Palestine. Kosovo and Taiwan have an outline of
+their own. What the United Nations leaves open (Kashmir,
+Western Sahara, the Kurils and a few others) is drawn apart, dotted round, in no
+country's colour, and a map looking at one picks out the area itself. The same
+outlines draw **Country focus**, the recap picture's locator and the site's map.
+It covers its disc only: the corners of its box show the map under it, and what is
+drawn on that map runs on under them. It has no zoom and no frame of its own, its
+rim being one, and it does not count among the plate's eight maps.
 
 The legend lists only what the map draws in its frame on the plate's day, one row a
 look, named after the group when it has one style, else after its icon and the
@@ -8404,7 +8487,8 @@ print resolution or a width in pixels for a post, its paper see-through when ask
 copies the page to the clipboard, or writes a PDF of the paper size; for a played
 plate, its days as an MP4, a GIF or an evolution sheet, the legend listing what any
 of them draws so it stays still. A video is 1280 or 1920 pixels along its long side,
-in the page's shape and both sides even (an upright story is 1080 × 1920). A plate
+in the page's shape and both sides even (an upright story is 1080 × 1920). Its pictures and
+its clips are put in one set of colours, so nothing shifts where a clip starts. A plate
 with slides plays each day and then its slides, and the dialog says how long the video runs: in an MP4 each slide's clips run in their
 boxes, with their sound when it is kept, the frame and the source line over them; a
 GIF shows a clip by its first frame, and the evolution sheet keeps to the days.

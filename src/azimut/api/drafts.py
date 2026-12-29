@@ -136,11 +136,11 @@ def _draft_source_paths(state: dict[str, Any]) -> list[str]:
     proof = _artifact_path(state.get("proofPng"), "state.proofPng")
     if proof:
         paths.append(proof)
-    # A video thread is made from its video, and names the contact sheet, the recap map
-    # and the clip it made or picked for it, posted or not in the order it is in. Another
-    # kind's draft never had these, and what it holds under them is not read.
+    # A video thread is made from its video, and names the contact sheet, the recap map,
+    # that map animated and the clip it made or picked for it, posted or not in the order it
+    # is in. Another kind's draft never had these, and what it holds under them is not read.
     if state.get("kind") == "video":
-        for key in ("video", "sheet", "map", "clip"):
+        for key in ("video", "sheet", "map", "animation", "clip"):
             named = _artifact_path(state.get(key), f"state.{key}")
             if named:
                 paths.append(named)

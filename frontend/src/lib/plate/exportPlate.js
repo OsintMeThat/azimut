@@ -145,8 +145,8 @@ const BATCH_COUNT = 12;
  * 'frames', 'overs' (what stands over a beat's clips) or 'tweens' (the transitions'
  * frames), each in its order, and sends its batch once full. `count(series)` is how
  * many came. `finish(export)` sends what is left and writes the export
- * (`postExport`'s fields); `drop()` lets the server forget them, for an export
- * stopped on the way.
+ * (`postExport`'s fields, or what `write` takes in its place for a video that is no
+ * plate); `drop()` lets the server forget them, for an export stopped on the way.
  */
 export function stagedPictures(caseId, { signal = undefined, post = api.post, del = api.del } = {}) {
   let staged = '';
@@ -170,9 +170,9 @@ export function stagedPictures(caseId, { signal = undefined, post = api.post, de
       const held = waiting[series].reduce((sum, item) => sum + item.size, 0);
       if (waiting[series].length >= BATCH_COUNT || held >= BATCH_BYTES) await send(series);
     },
-    async finish(form) {
+    async finish(form, write = postExport) {
       for (const series of Object.keys(waiting)) await send(series);
-      return postExport(caseId, { ...form, staged, signal }, post);
+      return write(caseId, { ...form, staged, signal }, post);
     },
     drop() {
       Object.keys(waiting).forEach((series) => { waiting[series] = []; });

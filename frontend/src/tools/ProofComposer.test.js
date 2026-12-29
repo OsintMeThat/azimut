@@ -1534,13 +1534,10 @@ describe('Proof Composer — numbered markers and blur boxes', () => {
 
   it('blurs the picture itself, through the surface the box sits on', () => {
     const body = bodyOfFn('makeBlurNode');
-    expect(source).toContain('blur: (data, radius) => Konva.Filters.Blur.call({ blurRadius: () => radius }, data),');
-    expect(body).toContain('const radius = blurRadiusFor(s);');
-    expect(body).toContain('surface.sourceNatural');
-    expect(body).toContain('surface.crop');
-    // blurred once and kept (lib/proofBlur.js): a rebuild lays the patch down
-    // again rather than filtering a cached node on every edit
-    expect(body).toContain('const blurred = patch ? blurPatches.patch(surface.img, patch.crop, radius) : null;');
+    // blurred once and kept (lib/proofBlur.js), as a thread's recap map blurs it: a rebuild
+    // lays the patch down again rather than filtering a cached node on every edit
+    expect(source).toContain('const blurPatches = createBlurCache({ blur: konvaBlur(Konva) });');
+    expect(body).toMatch(/const blurred = blurredBox\(\s*blurPatches,/);
     expect(body).not.toContain('.cache()');
     expect(body).not.toContain('filters:');
     // the margin is read, not drawn: the clip keeps the box the size it was drawn
@@ -1550,7 +1547,7 @@ describe('Proof Composer — numbered markers and blur boxes', () => {
     expect(body).toContain("group.on('transform', paint);");
     // a turned box hides the ground under it, so the patch is turned back level
     expect(body).toContain('w: s.w, h: s.h, rotation: group.rotation()');
-    expect(body).toContain('rotation: patch.turn');
+    expect(body).toContain('rotation: blurred.turn');
     // Konva measures a group by its children and ignores the clip, so the frame
     // stood a blur radius off the box until this answered with the box itself
     expect(body).toContain('group.getClientRect = ({ skipTransform, relativeTo } = {}) => {');

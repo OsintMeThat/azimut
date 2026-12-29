@@ -475,6 +475,51 @@ def test_suggest_honors_the_limit_and_survives_an_empty_query(client):
     assert blank == {"coords": None, "cities": [], "attribution": None}
 
 
+# -- /api/geo/towns: what a recap map names on its ground, offline by construction -----
+
+
+def test_towns_answers_a_box_from_the_gazetteer_without_touching_the_network(client, monkeypatch):
+    def explode(*args, **kwargs):
+        raise AssertionError("a map's towns come with the app")
+
+    monkeypatch.setattr(geo.httpx, "get", explode)
+
+    body = client.get("/api/geo/towns", params={"west": 44, "south": 15, "east": 46, "north": 17, "limit": 40}).json()
+    assert set(body["towns"][0]) == {"name", "country", "lat", "lon", "population"}
+    # named as a map prints them, with the credit their source asks for
+    assert "Al Hazm" in {town["name"] for town in body["towns"]}
+    assert {town["country"] for town in body["towns"]} == {"Yemen"}
+    assert "GeoNames" in body["attribution"] and "CC BY 4.0" in body["attribution"]
+
+
+def test_towns_of_an_empty_box_need_no_credit_and_a_box_off_the_earth_is_refused(client):
+    sea = {"west": -40, "south": -40, "east": -38, "north": -38}
+    assert client.get("/api/geo/towns", params=sea).json() == {"towns": [], "attribution": None}
+    assert client.get("/api/geo/towns", params={**sea, "north": 91}).status_code == 422
+    assert client.get("/api/geo/towns", params={**sea, "limit": 1000}).status_code == 422
+    assert client.get("/api/geo/towns", params={"west": 1}).status_code == 422
+
+
+def test_towns_adds_the_nearest_to_a_point_whatever_the_largest_of_the_box_are(client):
+    # two kilometres from Montargis, sixty larger towns stand in the box: Paris and its suburbs
+    box = {"west": -0.3, "south": 46.0, "east": 5.8, "north": 50.0, "limit": 60}
+    largest = client.get("/api/geo/towns", params=box).json()["towns"]
+    assert len(largest) == 60 and "Montargis" not in {town["name"] for town in largest}
+    asked = client.get("/api/geo/towns", params={**box, "near": ["48.0150,2.7300", "47.3400,0.7100"]}).json()["towns"]
+    names = [town["name"] for town in asked]
+    assert {"Montargis", "Tours"} <= set(names)
+    # the largest are there all the same, each town once, still the largest first
+    assert [town for town in asked if town in largest] == largest
+    assert len(set((town["name"], town["lat"]) for town in asked)) == len(asked) <= 60 + 2 * 12
+    assert [town["population"] for town in asked] == sorted((town["population"] for town in asked), reverse=True)
+
+
+@pytest.mark.parametrize("near", ["here", "48.8", "91,2", "48,200", "nan,2", "1,2,3"])
+def test_towns_refuses_a_point_that_is_not_one(client, near):
+    box = {"west": 0, "south": 46, "east": 5, "north": 50}
+    assert client.get("/api/geo/towns", params={**box, "near": near}).status_code == 422
+
+
 # -- /api/geo/places: the slow layer, dropped rather than queued -----------------------
 
 

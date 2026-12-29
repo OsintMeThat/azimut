@@ -56,6 +56,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
@@ -713,7 +714,136 @@ def clip_file(case: Case, clip: Any) -> dict[str, Any] | None:
     }
 
 
-def _proof_row(lookup: Lookup, name: str, spec: dict[str, Any], scene: dict[str, Any]) -> dict[str, Any]:
+def footage_panel(case: Case, spec: dict[str, Any], video: str, origins: Origins) -> str | None:
+    """The first panel of a proof cut from this video, as its own file with none of the
+    proof's marks: the picture of the place a thread's recap map shows. A single frame
+    before a collage, which is wide and stitched. None when the proof lays none out."""
+    cut = [src for src in _panel_sources(spec) if src in origins and origins[src][0] == video and _existing(case, src)]
+    if len(cut) < 2:
+        return cut[0] if cut else None
+    collages = {
+        item["path"] for item in case.media_items_by_paths(cut)
+        if isinstance(item.get("source"), dict) and item["source"].get("op") == COLLAGE_OP
+    }
+    return next((src for src in cut if src not in collages), cut[0])
+
+
+#: How opaque a filled box or ellipse must be to hide what is under it: a lighter fill tints it.
+COVERS = 0.5
+
+
+def _finite(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return float(value)
+
+
+def _region(value: Any) -> dict[str, float] | None:
+    """A crop or a cut as a spec holds it, ``{x, y, w, h}``, or None for none that keeps anything."""
+    if not isinstance(value, dict):
+        return None
+    read = {key: _finite(value.get(key)) for key in ("x", "y", "w", "h")}
+    region = {key: number for key, number in read.items() if number is not None}
+    return region if len(region) == 4 and region["w"] > 0 and region["h"] > 0 else None
+
+
+def _hides(shape: Any) -> bool:
+    """Whether a proof's mark is there to hide the picture under it: a blur box, or a box
+    or an ellipse filled at `COVERS` or more."""
+    if not isinstance(shape, dict):
+        return False
+    if shape.get("kind") == "blur":
+        return True
+    return shape.get("kind") in ("rect", "ellipse") and (_finite(shape.get("fillOpacity")) or 0) >= COVERS
+
+
+def _hidden_box(shape: dict[str, Any], panel: dict[str, Any]) -> dict[str, Any] | None:
+    """A mark that hides, in its picture's own pixels whatever the panel's crop: a box by its
+    corner, an ellipse by its middle, turned about that point. None when it cannot be read."""
+    read = [_finite(shape.get(key)) for key in ("x", "y", "w", "h")]
+    x, y, w, h = read
+    if x is None or y is None or w is None or h is None or w <= 0 or h <= 0:
+        return None
+    crop = _region(panel.get("crop")) or {"x": 0.0, "y": 0.0}
+    box: dict[str, Any] = {
+        "kind": "blur" if shape["kind"] == "blur" else "cover",
+        "x": x + crop["x"], "y": y + crop["y"], "w": w, "h": h,
+        "rotation": _finite(shape.get("rotation")) or 0,
+    }
+    if box["kind"] == "cover":
+        box["shape"] = shape["kind"]
+        color = shape.get("color")
+        box["color"] = color if isinstance(color, str) and re.fullmatch(r"#(?:[0-9a-fA-F]{3}){1,2}", color) else "#14161a"
+    return box
+
+
+def footage_shown(case: Case, spec: dict[str, Any], video: str, origins: Origins) -> dict[str, Any]:
+    """The picture of the place a thread's recap map shows (`footage_panel`), with what the
+    proof hides of it: whoever draws it hides the same, or draws nothing.
+
+    - ``footage``: the panel's file, or None for none, and for one whose proof hides
+      something where it cannot be told what stands under it (a filled box free on the page).
+    - ``footage_hides``: None for a picture shown whole, else ``{size, crop, cut, rotation,
+      boxes}``, all in the pixels of a picture of that ``size``.
+    - ``footage_held``: whether that still is all there is to show. The video's own frames
+      are not for a proof that blurs, covers or crops its footage: the thing moves.
+
+    A mark on a map capture hides nothing of the footage. A picture laid over another is
+    there to be seen, and hides nothing either.
+    """
+    path = footage_panel(case, spec, video, origins)
+    panels = [p for p in spec.get("panels") or [] if isinstance(p, dict)]
+    marks = [s for s in spec.get("shapes") or [] if _hides(s)]
+    items = {
+        item["path"]: item
+        for item in case.media_items_by_paths(list(dict.fromkeys(_panel_sources(spec))) if marks or not path else [path])
+    }
+    captures = {rel for rel, item in items.items() if satellite_engine.is_capture(item)}
+    laid = {p["id"]: p for p in panels if isinstance(p.get("id"), str)}
+    # a mark on a pasted or a published picture hides that picture's pixels alone
+    apart = {p.get("id") for key in ("pastes", "published") for p in spec.get(key) or [] if isinstance(p, dict)}
+    shown = next((p for p in panels if path and p.get("src") == path), None)
+
+    held, lost = False, False
+    boxes: list[dict[str, Any]] = []
+    for mark in marks:
+        panel = laid.get(mark.get("panel") or "")
+        if panel is not None and panel.get("src") in captures:
+            continue
+        held = True
+        if panel is None:
+            lost = lost or mark.get("panel") not in apart
+        elif shown is not None and panel.get("src") == path:
+            box = _hidden_box(mark, panel)
+            lost = lost or box is None
+            boxes += [box] if box else []
+
+    crop = _region(shown.get("crop")) if shown else None
+    cut = _region(shown.get("cut")) if shown and not crop else None
+    if shown is None:
+        # no picture of this video on the proof: one it frames may be of the same scene
+        held = held or any(p.get("src") not in captures and (_region(p.get("crop")) or _region(p.get("cut"))) for p in panels)
+    else:
+        done = (items.get(path or "") or {}).get("source") or {}
+        cropped = any(isinstance(op, dict) and op.get("op") == "crop" for op in done.get("ops") or [])
+        held = held or bool(crop or cut or cropped)
+    size = [_finite(side) for side in (shown.get("natural") if shown else None) or []]
+    sized = len(size) == 2 and all(side and side > 0 for side in size)
+    lost = lost or bool((boxes or crop or cut) and not sized)
+    if lost or not (boxes or crop or cut):
+        return {"footage": None if lost else path, "footage_hides": None, "footage_held": held}
+    return {
+        "footage": path,
+        "footage_hides": {
+            "size": size, "crop": crop, "cut": cut, "rotation": _finite((shown or {}).get("rotation")) or 0, "boxes": boxes,
+        },
+        "footage_held": True,
+    }
+
+
+def _proof_row(
+    lookup: Lookup, name: str, spec: dict[str, Any], scene: dict[str, Any], footage: dict[str, Any] | None = None
+) -> dict[str, Any]:
     case = lookup.case
     proof = lookup.proof(layout.proof_spec_rel(name))
     attrs = (proof or {}).get("attrs") or {}
@@ -744,6 +874,8 @@ def _proof_row(lookup: Lookup, name: str, spec: dict[str, Any], scene: dict[str,
         "gives_scene": gives_scene(spec),
         "png": _existing(case, layout.proof_export_rel(name)),
         "thumb": thumb,
+        # the footage it was read on, unmarked, and what the proof hides of it (`footage_shown`)
+        **(footage or {"footage": None, "footage_hides": None, "footage_held": False}),
         "when": spec.get("when") or None,
         "when_zone": zone if isinstance(zone, str) and zone else None,
         "description": spec.get("description") or None,
@@ -1115,7 +1247,7 @@ def video_scenes(
         if scene is None:
             continue
         if scene["video"] == video:
-            scenes.append(_proof_row(lookup, name, spec, scene))
+            scenes.append(_proof_row(lookup, name, spec, scene, footage_shown(case, spec, video, origins)))
 
     work = works.get(video) if works is not None else (inspectwork.find_work(case, video) or {}).get("spec")
     drafts = [d for d in (work or {}).get("scenes") or [] if isinstance(d, dict)]

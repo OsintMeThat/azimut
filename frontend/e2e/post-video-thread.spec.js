@@ -36,7 +36,7 @@ const sceneRow = (proof, title, moments, coords, extra = {}) => ({
 });
 const SCENES = {
   [VIDEO]: { video: VIDEO, scenes: [
-    sceneRow('bridge', 'Road bridge', [{ start: 0, end: 7 }], '48.850000, 2.350000', { description: 'The convoy crosses the road bridge' }),
+    sceneRow('bridge', 'Road bridge', [{ start: 0, end: 7 }], '48.850000, 2.350000', { description: 'The convoy crosses the road bridge', footage: 'media/bridge_t3.50s.png' }),
     sceneRow('gate', 'Port gate', [{ start: 15, end: null }], '48.860000, 2.360000'),
   ] },
   'media/lone.mp4': { video: 'media/lone.mp4', scenes: [sceneRow('lone', 'Lone place', [], '1.000000, 2.000000')] },
@@ -59,6 +59,7 @@ async function threadRoutes(page) {
   const sheets = [];
   const maps = [];
   const tiles = [];
+  const frames = [];
   await page.route('**/api/tiles/**', (route) => {
     tiles.push(new URL(route.request().url()).pathname);
     return route.fulfill({ contentType: 'image/png', body: TILE });
@@ -67,6 +68,15 @@ async function threadRoutes(page) {
     { id: 'esri-world-imagery', label: 'Esri World Imagery', attribution: 'Esri, Vantor, Earthstar Geographics, and the GIS User Community', max_zoom: 19 },
     { id: 'osm', label: 'OpenStreetMap', attribution: '© OpenStreetMap contributors, openstreetmap.org/copyright', max_zoom: 19 },
   ] }));
+  // the towns a map names come from the app's own gazetteer
+  await page.route('**/api/geo/towns?**', (route) => route.fulfill({ json: {
+    towns: [{ name: 'Paris', country: 'France', lat: 48.8566, lon: 2.3522, population: 2_100_000 }], attribution: '© GeoNames (CC BY 4.0)',
+  } }));
+  // a place whose proof names no footage: the video's own frame
+  await page.route(`**/api/cases/${CASE_ID}/inspect/render-preview`, (route) => {
+    frames.push(route.request().postDataJSON());
+    return route.fulfill({ contentType: 'image/jpeg', body: PHOTOS[1] });
+  });
   await page.route('**/api/settings/signature.png**', (route) => route.fulfill({ status: 404, body: '' }));
   await page.route(`**/api/cases/${CASE_ID}/scenes/map`, async (route) => {
     const body = route.request().postDataBuffer();
@@ -88,7 +98,7 @@ async function threadRoutes(page) {
     sheets.push({ size: body?.length ?? 0, jpeg: body?.includes(Buffer.from([0xff, 0xd8, 0xff])) ?? false });
     return route.fulfill({ json: { path: SHEET } });
   });
-  return Object.assign(sheets, { maps, tiles });
+  return Object.assign(sheets, { maps, tiles, frames });
 }
 
 /** The bridge, as the extension marks the page and answers a hand-off. */
@@ -216,6 +226,32 @@ test('New post → Video thread lays out Recap first with its sheet, saves it, a
   await expect(page.getByTestId('video-thread').locator('.vt-order.on .vt-order-name')).toHaveText('Recap first');
   await expect(page.getByTestId('recap-picture').getByRole('radio', { name: 'Proofs sheet' })).toHaveAttribute('aria-checked', 'true');
   expect(sheets).toHaveLength(1);
+  fixture.expectNoUnexpectedRequests();
+});
+
+test('With scenes draws the map with the footage of each place, and makes it for the recap', async ({ page }) => {
+  const fixture = await installAppFixture(page, { proofList: PROOFS, media: MEDIA, lookupEntities: lookups });
+  const sheets = await threadRoutes(page);
+  await page.goto('/#post');
+  await home(page).locator('.ph-video', { hasText: 'Convoy on the coast road' }).getByRole('button', { name: 'Video thread' }).click();
+  const recap = page.getByTestId('recap-picture');
+  const pick = recap.getByRole('radiogroup', { name: 'Recap picture' });
+  await expect(pick.getByRole('radio')).toHaveText(['Map', 'With scenes', 'Proofs sheet']);
+  await expect(recap.locator('.rm-preview img')).toHaveAttribute('src', /^blob:/);
+  expect(sheets.frames).toHaveLength(0);
+  expect(sheets.tiles).toHaveLength(0);
+
+  await pick.getByRole('radio', { name: 'With scenes' }).click();
+  await expect(pick.getByRole('radio', { name: 'With scenes' })).toHaveAttribute('aria-checked', 'true');
+  // the gate's proof names no footage: the frame at its moment, from the video
+  await expect.poll(() => sheets.frames.map((one) => [one.path, one.time])).toEqual([[VIDEO, 15]]);
+  await expect.poll(() => sheets.tiles.length).toBeGreaterThan(0);
+
+  await posts(page).first().getByTestId('recap-map-pending').getByRole('button', { name: 'Download' }).click();
+  await expect.poll(() => sheets.maps.length).toBe(1);
+  expect(sheets.maps[0].jpeg).toBe(true);
+  await expect.poll(() => fixture.draftWrites.at(-1)?.state?.map).toBe(MAP);
+  expect(fixture.draftWrites.at(-1).state).toMatchObject({ recap: 'map', mapOptions: { scenes: true } });
   fixture.expectNoUnexpectedRequests();
 });
 

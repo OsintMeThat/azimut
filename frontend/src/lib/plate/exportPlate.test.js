@@ -93,6 +93,18 @@ describe('a plate out of the tab', () => {
     expect(server.del).not.toHaveBeenCalled();
   });
 
+  it('hands its pictures to another writer, for a video that is no plate', async () => {
+    const server = stagingServer();
+    const signal = new AbortController().signal;
+    const pictures = stagedPictures('c', { ...server, signal });
+    await pictures.add('frames', jpeg());
+    const write = vi.fn(async () => 'media/recap.mp4');
+    expect(await pictures.finish({ video: 'media/convoy.mp4', beats: [{ seconds: 1 }] }, write)).toBe('media/recap.mp4');
+    expect(server.kept.frames).toEqual(['frames0.jpg']);
+    expect(write).toHaveBeenCalledWith('c', { video: 'media/convoy.mp4', beats: [{ seconds: 1 }], staged: 'token', signal }, server.post);
+    expect(server.exports).toEqual([]);
+  });
+
   it('lets the server forget the pictures of an export stopped on the way', async () => {
     const server = stagingServer();
     const pictures = stagedPictures('c', server);

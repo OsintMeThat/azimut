@@ -11,7 +11,7 @@
 /** Each name a rename rewrites in a draft, with where it stands. */
 function* names(state) {
   if (!state || typeof state !== 'object') return;
-  for (const key of ['proofPng', 'video', 'clip', 'sheet', 'map', 'first']) yield [key, state[key]];
+  for (const key of ['proofPng', 'video', 'clip', 'sheet', 'map', 'animation', 'first']) yield [key, state[key]];
   for (const key of ['firstMedia', 'mediaPaths']) {
     for (const [at, path] of (Array.isArray(state[key]) ? state[key] : []).entries()) yield [`${key}.${at}`, path];
   }

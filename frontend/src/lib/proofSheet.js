@@ -114,12 +114,12 @@ function fitText(ctx, text, max) {
   return `${cut.trimEnd()}…`;
 }
 
-/** A case PNG decoded at about `width` pixels wide, its shape kept. */
-export async function loadCasePicture(caseId, path, width) {
+/** A case picture decoded at about `width` pixels wide, its shape kept, or at its own size without one. */
+export async function loadCasePicture(caseId, path, width = null) {
   const res = await fetch(fileUrl(caseId, path));
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const blob = await res.blob();
-  return createImageBitmap(blob, { resizeWidth: Math.max(1, Math.round(width)), resizeQuality: 'high' });
+  return width === null ? createImageBitmap(blob) : createImageBitmap(blob, { resizeWidth: Math.max(1, Math.round(width)), resizeQuality: 'high' });
 }
 
 function defaultCanvas(width, height) {

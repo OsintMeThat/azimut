@@ -1408,6 +1408,47 @@ def suggest_offline(
     }
 
 
+def _point(text: str) -> tuple[float, float]:
+    """A ``lat,lon`` in decimal degrees out of a query, or a 422."""
+    try:
+        lat, lon = (float(part) for part in text.split(","))
+    except ValueError:
+        lat = lon = math.nan
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise HTTPException(status_code=422, detail="a point is a latitude and a longitude, 48.85,2.35")
+    return lat, lon
+
+
+@router.get("/geo/towns")
+def towns_in_box(
+    west: float = Query(ge=-180, le=180),
+    south: float = Query(ge=-90, le=90),
+    east: float = Query(ge=-180, le=180),
+    north: float = Query(ge=-90, le=90),
+    limit: int = Query(default=40, ge=1, le=100),
+    near: list[str] = Query(default=[], max_length=200),
+) -> dict[str, Any]:
+    """The towns of a box from the bundled gazetteer, the largest first, named as a
+    printed map writes them: what a video thread's recap map prints on its ground.
+    Offline by construction. ``west`` past ``east`` crosses the 180th meridian. Each
+    ``near``, a point as ``lat,lon``, adds the towns nearest it whatever their size.
+    """
+    found = cities.within(west, south, east, north, limit, near=[_point(text) for text in near])
+    return {
+        "towns": [
+            {
+                "name": cities.map_name(city["name"]),
+                "country": city["country_name"],
+                "lat": city["lat"],
+                "lon": city["lon"],
+                "population": city["population"],
+            }
+            for city in found
+        ],
+        "attribution": cities.ATTRIBUTION if found else None,
+    }
+
+
 @router.get("/geo/places")
 def suggest_places(q: str, limit: int = Query(default=5, ge=1, le=10)) -> dict[str, Any]:
     """Geocoder matches for a partial place name: the slow layer under `/geo/suggest`.

@@ -91,11 +91,38 @@ def test_nothing_matches_gibberish():
     assert cities.search("zzzqx nowhere", 5) == []
 
 
+def test_a_map_writes_a_name_without_its_transliteration_marks():
+    # what an English map prints for a name GeoNames spells with every mark
+    assert [cities.map_name(name) for name in ("Al Ḩazm", "Şabḩā", "Ma’rib", "Ţubruq", "Ad Dawḩah")] == [
+        "Al Hazm", "Sabha", "Ma’rib", "Tubruq", "Ad Dawhah",
+    ]
+    # a name's own letters are its spelling
+    own = ["Şanlıurfa", "Łódź", "Málaga", "Đà Nẵng", "Hạ Long", "Saint-Étienne", "Kyiv"]
+    assert [cities.map_name(name) for name in own] == own
+
+
+def test_a_box_answers_its_cities_the_largest_first():
+    yemen = cities.within(42.5, 12.5, 48, 17, 6)
+    assert yemen[0]["name"] == "Sanaa"
+    populations = [city["population"] for city in yemen]
+    assert len(yemen) == 6 and populations == sorted(populations, reverse=True)
+    assert all(42.5 <= city["lon"] <= 48 and 12.5 <= city["lat"] <= 17 for city in yemen)
+    assert cities.within(42.5, 17, 48, 12.5) == []
+    assert cities.within(42.5, 12.5, 48, 17, 0) == []
+
+
+def test_a_box_whose_west_is_past_its_east_crosses_the_180th_meridian():
+    names = {city["name"] for city in cities.within(177, -20, -175, -15)}
+    assert "Suva" in names  # Fiji, west of it
+    assert all(city["lon"] >= 177 or city["lon"] <= -175 for city in cities.within(177, -20, -175, -15))
+
+
 def test_a_missing_data_file_is_not_fatal(monkeypatch, tmp_path):
     # a broken install loses suggestions, not the search bar: the geocoder layer
     # still answers, so this must degrade quietly rather than raise
     monkeypatch.setattr(cities, "DATA", tmp_path / "absent.tsv.gz")
     assert cities.search("paris", 5) == []
+    assert cities.within(-180, -90, 180, 90) == []
 
 
 def test_the_gazetteer_never_reaches_the_network():
