@@ -152,6 +152,16 @@ const LONE_ZOOM = (places) => {
   return Math.log2((156543.03392 / 2) * Math.cos((lat * Math.PI) / 180) / 0.6);
 };
 
+/** The ground the pictures leave between their two bands. */
+function groundLeft(laid) {
+  const edge = (side, far, none) => laid.filter((one) => one.side === side).reduce((most, { box }) => far(most, box), none);
+  const [x, y] = [edge('left', (most, box) => Math.max(most, box.x + box.w), 0), edge('top', (most, box) => Math.max(most, box.y + box.h), 0)];
+  return {
+    x, y,
+    w: edge('right', (least, box) => Math.min(least, box.x), PAGE.width) - x, h: edge('bottom', (least, box) => Math.min(least, box.y), PAGE.height) - y,
+  };
+}
+
 function laidOut({ view, laid }, { places, measure, furniture, scaleRight, creditTop, world, towns, line }) {
   const { scale, box: barBox } = mainScale(view, { scaleRight, creditTop });
   const boxes = laid.map((one) => one.box);
@@ -185,7 +195,7 @@ function laidOut({ view, laid }, { places, measure, furniture, scaleRight, credi
     kind: 'scenes', view, dots, labels: placed.labels, pictures, loupes: [], scale, scaleBox: barBox, clear: placed.clear,
     line: line ? inOrder : null,
     towns: named,
-    pointers: named.length ? [] : pointersOn(view, places, towns, { taken: covered, measure }),
+    pointers: named.length ? [] : pointersOn(view, places, towns, { taken: covered, measure, ground: groundLeft(laid) }),
     locator: locatorBox ? locatorIn(locatorBox, { world, places, view }) : null,
   };
 }

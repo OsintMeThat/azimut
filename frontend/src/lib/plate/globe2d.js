@@ -6,11 +6,11 @@
  * public domain, bundled), so it needs no live map, no tile and no network, and is not
  * one of the plate's eight maps.
  *
- * Natural Earth draws a country as it is held. The bundled file puts each back within the
- * borders the United Nations recognises, whoever holds the ground: Crimea and the Donbas in
- * Ukraine, Abkhazia and South Ossetia in Georgia, Transnistria in Moldova, the north of
- * Cyprus in Cyprus, Somaliland in Somalia, Nagorno-Karabakh in Azerbaijan, the Golan in
- * Syria, Gaza with the West Bank in Palestine. What the United Nations leaves open (Kashmir,
+ * Natural Earth draws a country as it is held. The bundled file draws each whole, whoever
+ * holds the ground: Crimea and the Donbas in Ukraine, Abkhazia and South Ossetia in Georgia,
+ * Transnistria in Moldova, the north of Cyprus in Cyprus, Somaliland in Somalia,
+ * Nagorno-Karabakh in Azerbaijan, the Golan in Syria, Gaza with the West Bank in Palestine.
+ * Kosovo and Taiwan have an outline of their own. What the United Nations leaves open (Kashmir,
  * Western Sahara, the Kurils…) stays in `disputed`: drawn apart, dotted round, in no
  * country's colour, and a map looking at one picks out the area itself.
  *

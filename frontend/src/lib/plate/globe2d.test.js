@@ -34,7 +34,7 @@ describe('the globe a locator is drawn as', () => {
   });
 });
 
-describe('the borders the United Nations recognises', () => {
+describe('each country drawn whole, whoever holds the ground', () => {
   const PLACES = [
     ['Ukraine', 34.10, 44.95, 'Simferopol'], ['Ukraine', 33.53, 44.60, 'Sevastopol'],
     ['Ukraine', 34.17, 44.50, 'Yalta'], ['Ukraine', 36.40, 45.35, 'Kerch'],
@@ -49,6 +49,8 @@ describe('the borders the United Nations recognises', () => {
     ['Palestine', 34.467, 31.502, 'Gaza City'], ['Palestine', 34.306, 31.34, 'Khan Younis'],
     ['Palestine', 34.244, 31.297, 'Rafah'], ['Palestine', 34.536, 31.535, 'Beit Hanoun'],
     ['Palestine', 35.20, 31.90, 'Ramallah'],
+    // with an outline of their own
+    ['Kosovo', 21.16, 42.66, 'Pristina'], ['Taiwan', 121.5, 25.03, 'Taipei'],
   ];
 
   it.each(PLACES)('puts in %s what another holds or runs: %f, %f, %s', (country, lon, lat) => {

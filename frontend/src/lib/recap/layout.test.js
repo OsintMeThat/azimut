@@ -174,10 +174,17 @@ describe('the ground around', () => {
     expect(Math.cos(laid.pointers[1].angle)).toBeLessThan(-0.7);
     expect(covered(laid)).toEqual([]);
     expect(plan(APART, { towns: [town('Away', 20, 45)] }).pointers).toEqual([]);
-    // a town 100 km off is the nearest only when no other lies on the page, under a label
-    const hidden = town('Hidden', APART[0].lat, APART[0].lon);
     expect(plan(APART, { towns: [town('Off', 16.85, 45.17)] }).pointers.map((one) => one.label)).toEqual(['Off 105 km']);
-    expect(plan(APART, { towns: [hidden, town('Off', 16.85, 45.17)] })).toMatchObject({ towns: [], pointers: [] });
+  });
+
+  it('never points past a nearer town it does not say', () => {
+    const said = (...towns) => plan(APART, { towns }).pointers.map((one) => one.label);
+    // the largest first, as the gazetteer answers: the nearest is said, whatever its size
+    expect(said(town('City', 15.92, 44.6, 900_000), town('North', 16.4, 45.17))).toEqual(['North 55 km', 'City 60 km']);
+    // on the page under a label; the same way as the nearest: the one past it is not said
+    const hidden = town('Hidden', APART[0].lat, APART[0].lon);
+    expect(plan(APART, { towns: [hidden, town('Off', 16.4, 45.17)] })).toMatchObject({ towns: [], pointers: [] });
+    expect(said(town('West', 15.92, 44.6), town('North', 16.4, 45.17), town('Beyond', 16.41, 45.17))).toEqual(['North 55 km']);
   });
 
   it('rounds a distance as people say it', () => {

@@ -28,6 +28,22 @@ describe('the country', () => {
     expect(countryOf(world, { lon: 35.57, lat: 33.212 }, 'Israel').area.n).toBe('Israel');
   });
 
+  it('lights no other country for one the outlines do not have', () => {
+    const small = {
+      Singapore: [1.3, 103.82], Monaco: [43.735, 7.42], Gibraltar: [36.14, -5.35], Andorra: [42.507, 1.521],
+      Liechtenstein: [47.14, 9.52], 'Vatican City': [41.903, 12.453], 'Hong Kong': [22.3, 114.17], Malta: [35.9, 14.5],
+    };
+    for (const [country, [lat, lon]] of Object.entries(small)) {
+      const { homes, names, half: shown } = region(lat, lon, country);
+      expect([homes, names], country).toEqual([[], [country]]);
+      // seen among its neighbours, as any small country is
+      expect(Math.asin(shown) / RAD, country).toBeGreaterThanOrEqual(3.5 - 1e-9);
+    }
+    // beside one they have, that one alone is lit
+    const both = locatorRegion(world, [{ lat: 1.3, lon: 103.82, country: 'Singapore' }, { lat: 1.49, lon: 103.74, country: 'Malaysia' }]);
+    expect([both.homes.map((home) => home.n), both.names]).toEqual([['Malaysia'], ['Singapore', 'Malaysia']]);
+  });
+
   it('is not said for a disputed area nor at sea', () => {
     const disputed = countryOf(world, { lon: 74.8, lat: 34.08 }); // Srinagar
     expect(disputed.area).toBeTruthy();

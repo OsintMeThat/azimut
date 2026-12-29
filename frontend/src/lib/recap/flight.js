@@ -75,12 +75,13 @@ function seenBetween(at, start, end) {
 /**
  * The flight from the country of these places to `to`, the map's own view, or null when
  * no country is known to start from: `{ region, from, to, at(fly), views }`, `at` being the
- * camera `fly` of the way down and `views` what each page of tiles shows, the highest first.
+ * camera `fly` of the way down and `views` what each page of tiles shows, the highest
+ * first. A country with no outline of its own starts it with its name and the spot.
  */
 export function approach(world, places, to) {
   if (!world?.countries?.length) return null;
   const region = locatorRegion(world, places, { aspect: PAGE.width / PAGE.height });
-  if (!region.homes.length) return null;
+  if (!region.homes.length && !region.names.length) return null;
   const from = countryView(region);
   const down = to.zoom - from.zoom;
   // a map nearly as wide as its country has no way to fly

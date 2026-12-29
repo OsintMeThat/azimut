@@ -184,6 +184,11 @@ describe('the towns', () => {
     expect(url.pathname).toBe('/api/geo/towns');
     const [west, south, east, north] = ['west', 'south', 'east', 'north'].map((side) => Number(url.searchParams.get(side)));
     expect(west < 44.1 - 1.9 && east > 44.55 + 1.9 && south < 15.92 - 1.9 && north > 16.21 + 1.9).toBe(true);
+    // with the nearest to their middle, and to each place whose country the case does not know
+    const near = url.searchParams.getAll('near').map((one) => one.split(',').map(Number));
+    expect(near).toHaveLength(3);
+    expect(near[0][0]).toBeCloseTo(16.06, 1);
+    expect(near.slice(1)).toEqual([[16.21, 44.32], [15.92, 44.55]]);
     expect(await recapTowns([], get)).toEqual({ towns: [], attribution: null });
     expect(get).toHaveBeenCalledTimes(1);
     expect(await recapTowns(PLACES, async () => null)).toEqual({ towns: [], attribution: null });

@@ -26,9 +26,18 @@ describe('the way', () => {
     }
   });
 
-  it('is none at sea, for islands too small for the outlines, or for a map about as wide as its country', () => {
+  it('starts on the name and the dot of a country the outlines do not have, no other lit for it', () => {
+    for (const [country, lat, lon] of [['Singapore', 1.3, 103.82], ['Comoros', -11.6, 43.3], ['Monaco', 43.735, 7.42]]) {
+      const down = way(lat, lon, 13, country);
+      expect([down.region.homes, down.region.names], country).toEqual([[], [country]]);
+      expect(down.views.length).toBeLessThanOrEqual(7);
+      // the ground of its neighbours, not the spot alone
+      expect(down.from.zoom).toBeLessThan(8);
+    }
+  });
+
+  it('is none at sea, or for a map about as wide as its country', () => {
     expect(way(0, -30, 10)).toBeNull();
-    expect(way(-11.6, 43.3, 12, 'Comoros')).toBeNull();
     expect(approach(null, [place(1, 15.9, 45.17)], view(...YEMEN))).toBeNull();
     expect(way(15.9, 45.17, 5)).toBeNull();
   });

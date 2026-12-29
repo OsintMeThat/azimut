@@ -5,8 +5,9 @@
  * (`lib/plate/globe2d.js`) but close enough for the country to fill the box, so no tile
  * and no network are needed and no country is cut by the 180th meridian.
  *
- * A country is whole within the borders the United Nations recognises, and an area whose
- * status is open is drawn apart, in no country's colour, as on that globe.
+ * A country is whole, whoever holds the ground, and an area whose status is open is drawn
+ * apart, in no country's colour, as on that globe. One the outlines do not have, as
+ * Singapore or Malta, is a name and the spot: no other country stands for it.
  */
 import { areaAt, orthographic, ringsOf } from '../plate/globe2d.js';
 
@@ -67,14 +68,14 @@ function unproject(lat0, lon0, x, y) {
  * The country a point stands in: the one it is said to be in, else the area of the
  * world's outline it falls in, which also has the last word on ground another country
  * holds. `{ name, area }`, either null when it is not known: a disputed area has an
- * outline and no name of its own.
+ * outline and no name of its own, and a country too small for the world's outline a name
+ * alone, whatever the ground round it.
  */
 export function countryOf(world, point, told = '') {
-  const area = areaAt(world, point.lon, point.lat);
-  const said = area?.n && HELD[told] === area.n ? '' : told;
-  const named = said ? world?.countries.find((one) => one.n === (WORLD_NAMES[said] ?? said)) ?? null : null;
-  const name = said || (area?.n ? CASE_NAMES[area.n] ?? area.n : null);
-  return { name: name || null, area: named ?? area };
+  // the ground is looked at only where it has a say
+  const area = told && !HELD[told] ? null : areaAt(world, point.lon, point.lat);
+  if (told && (!area?.n || HELD[told] !== area.n)) return { name: told, area: world?.countries.find((one) => one.n === (WORLD_NAMES[told] ?? told)) ?? null };
+  return { name: area?.n ? CASE_NAMES[area.n] ?? area.n : null, area };
 }
 
 /**

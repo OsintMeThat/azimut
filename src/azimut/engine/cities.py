@@ -14,10 +14,12 @@ CC BY 4.0 — the attribution rides with every answer.
 from __future__ import annotations
 
 import gzip
+import heapq
 import math
 import threading
 import unicodedata
 from bisect import bisect_left
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -119,6 +121,29 @@ def _grid() -> dict[tuple[int, int], list[int]]:
         return _cells
 
 
+def _closest(lat: float, lon: float, count: int, within_km: float) -> list[tuple[float, int]]:
+    """The ``count`` cities nearest a point within ``within_km``, the nearest first, each
+    how far it is and its row."""
+    cells = _grid()
+    rows = _rows or []
+    # Enough one-degree cells around the point to hold the whole radius: a degree of
+    # latitude is 111 km everywhere, a degree of longitude shrinks towards the poles.
+    reach_lat = math.ceil(within_km / 111.0)
+    span = 111.0 * max(math.cos(math.radians(lat)), 0.01)
+    reach_lon = min(180, math.ceil(within_km / span))
+    base_lat, base_lon = math.floor(lat), math.floor(lon)
+    found: set[tuple[float, int]] = set()
+    for dlat in range(-reach_lat, reach_lat + 1):
+        for dlon in range(-reach_lon, reach_lon + 1):
+            wrapped = (base_lon + dlon + 180) % 360 - 180
+            for row in cells.get((base_lat + dlat, wrapped), ()):
+                parts = rows[row].split("\t")
+                km = _km(lat, lon, float(parts[4]), float(parts[5]))
+                if km <= within_km:
+                    found.add((km, row))
+    return heapq.nsmallest(count, found)
+
+
 def nearest(lat: float, lon: float, *, within_km: float = 100.0) -> dict[str, Any] | None:
     """The closest city to a point, how far and which way, or None past ``within_km``.
 
@@ -129,27 +154,11 @@ def nearest(lat: float, lon: float, *, within_km: float = 100.0) -> dict[str, An
     """
     if not (-90 <= lat <= 90 and -180 <= lon <= 180):
         return None
-    cells = _grid()
-    rows = _rows or []
-    best: tuple[float, int] | None = None
-    # Enough one-degree cells around the point to hold the whole radius: a degree of
-    # latitude is 111 km everywhere, a degree of longitude shrinks towards the poles.
-    reach_lat = math.ceil(within_km / 111.0)
-    span = 111.0 * max(math.cos(math.radians(lat)), 0.01)
-    reach_lon = min(180, math.ceil(within_km / span))
-    base_lat, base_lon = math.floor(lat), math.floor(lon)
-    for dlat in range(-reach_lat, reach_lat + 1):
-        for dlon in range(-reach_lon, reach_lon + 1):
-            wrapped = (base_lon + dlon + 180) % 360 - 180
-            for row in cells.get((base_lat + dlat, wrapped), ()):
-                parts = rows[row].split("\t")
-                km = _km(lat, lon, float(parts[4]), float(parts[5]))
-                if best is None or km < best[0]:
-                    best = (km, row)
-    if best is None or best[0] > within_km:
+    best = _closest(lat, lon, 1, within_km)
+    if not best:
         return None
-    km, row = best
-    city = _unpack(rows[row])
+    km, row = best[0]
+    city = _unpack((_rows or [])[row])
     return {
         "name": city["name"],
         "country": city["country"],
@@ -180,9 +189,19 @@ def map_name(name: str) -> str:
     return unicodedata.normalize("NFC", "".join(kept)).strip()
 
 
-def within(west: float, south: float, east: float, north: float, limit: int = 40) -> list[dict[str, Any]]:
-    """The cities of a box, the largest first: what a map drawn offline can name. A box
-    whose west is past its east crosses the 180th meridian."""
+#: How many cities round a point a map is told of, and how far they are looked for, in km.
+_NEAR_COUNT, _NEAR_KM = 12, 150.0
+
+
+def within(
+    west: float, south: float, east: float, north: float, limit: int = 40, *, near: Iterable[tuple[float, float]] = (),
+) -> list[dict[str, Any]]:
+    """The largest ``limit`` cities of a box, the largest first: what a map drawn offline
+    can name. A box whose west is past its east crosses the 180th meridian.
+
+    ``near``, points as (lat, lon), adds the dozen cities nearest each of them whatever
+    their size: the largest of a crowded box can all be far from the point a map is about.
+    """
     if limit <= 0 or south > north:
         return []
     cells = _grid()
@@ -197,7 +216,10 @@ def within(west: float, south: float, east: float, north: float, limit: int = 40
             if south <= lat <= north and (west <= lon <= east if west <= east else lon >= west or lon <= east):
                 found.append(row)
     # the file is written largest first, so a row's position is its rank
-    return [_unpack(rows[row]) for row in sorted(found)[:limit]]
+    kept = set(sorted(found)[:limit])
+    for lat, lon in near:
+        kept.update(row for _km_away, row in _closest(lat, lon, _NEAR_COUNT, _NEAR_KM))
+    return [_unpack(rows[row]) for row in sorted(kept)]
 
 
 def _km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:

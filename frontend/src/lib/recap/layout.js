@@ -86,6 +86,9 @@ export function spreadOf(places) {
   return most;
 }
 
+/** The middle of some places, `[lon, lat]`: what a pointer's distance is counted from. */
+export const middleOf = (places) => between(places.map((one) => [one.lon, one.lat]));
+
 const at = (view, place, frame = PAGE) => project(view, frame, [place.lon, place.lat]);
 const dotBox = ([x, y], size = DOT) => ({ x: x - size / 2, y: y - size / 2, w: size, h: size });
 
@@ -271,8 +274,8 @@ function townsOn(view, towns, { taken, measure }) {
   return out;
 }
 
-/** The farthest town worth pointing at, in metres: the nearest of all, then any other. */
-const FARTHEST = Object.freeze({ nearest: 150_000, other: 75_000 });
+/** The farthest town worth pointing at, in metres: the nearest of all, then the next. */
+const FARTHEST = Object.freeze({ nearest: 150_000, next: 75_000 });
 
 /** A distance as a pointer says it, `42 km`, to five past fifty. */
 export function roundKm(metres) {
@@ -284,12 +287,13 @@ export function roundKm(metres) {
 
 /** How far round a pointer may stand from the way its town lies, in radians: it still points there. */
 const ASIDE = 0.55;
+const WHOLE = Object.freeze({ x: 0, y: 0, w: PAGE.width, h: PAGE.height });
 /** The room an arrow takes beside its town's name. */
 export const POINTER = 38;
 
-/** A box all along the page's edges, a step at a time. */
-function alongEdges({ w, h }) {
-  const [x0, x1, y0, y1] = [22, PAGE.width - 22 - w, 20, PAGE.height - 20 - h];
+/** A box all along the edges of some ground, a step at a time. */
+function alongEdges({ w, h }, ground, margin) {
+  const [x0, x1, y0, y1] = [ground.x + margin, ground.x + ground.w - margin - w, ground.y + margin, ground.y + ground.h - margin - h];
   const out = [];
   for (let x = x0; x <= x1; x += 20) out.push({ x, y: y0, w, h }, { x, y: y1, w, h });
   for (let y = y0; y <= y1; y += 20) out.push({ x: x0, y, w, h }, { x: x1, y, w, h });
@@ -297,36 +301,35 @@ function alongEdges({ w, h }) {
 }
 
 /**
- * The way to the nearest towns when the map holds none: an arrow at the edge the town
- * lies past, its name and how far it is from the places. Two at most, on two sides.
+ * The way to the nearest towns when the map names none: an arrow at the edge the town
+ * lies past, its name and how far it is from the places. The nearest, then the next when
+ * it lies another way: a town is never said past a nearer one that is not, on the page
+ * under a label or a picture, the same way, or with no room, as it would pass for the nearest.
+ * They stand along the page's edges, or along those of `ground`, what the pictures leave of it.
  */
-function pointersOn(view, places, towns, { taken, measure }) {
+function pointersOn(view, places, towns, { taken, measure, ground = null }) {
   const [cx, cy] = [PAGE.width / 2, PAGE.height / 2];
-  const spot = between(places.map((one) => [one.lon, one.lat]));
+  const spot = middleOf(places);
   const out = [];
-  const near = towns.map((town) => {
+  const near = towns.map((town) => ({ town, away: distance(spot, [town.lon, town.lat]) })).sort((a, b) => a.away - b.away).slice(0, 2);
+  for (const { town, away } of near) {
     const [x, y] = at(view, town);
-    return { town, x, y, away: distance(spot, [town.lon, town.lat]) };
-  });
-  const onPage = ({ x, y }) => x > 0 && y > 0 && x < PAGE.width && y < PAGE.height;
-  // a nearer town lies on the page, under a picture or a label: a far one would pass for the nearest
-  const farthest = near.some(onPage) ? FARTHEST.other : FARTHEST.nearest;
-  near.splice(0, Infinity, ...near.filter((one) => one.away <= farthest && !onPage(one)).sort((a, b) => a.away - b.away));
-  for (const { town, x, y, away } of near) {
-    if (out.length >= 2 || (town !== near[0].town && away > FARTHEST.other)) break;
+    const onPage = x > 0 && y > 0 && x < PAGE.width && y < PAGE.height;
+    if (onPage || away > (out.length ? FARTHEST.next : FARTHEST.nearest)) break;
     const angle = Math.atan2(y - cy, x - cx);
-    if (out.some((one) => Math.cos(one.angle - angle) > 0.5)) continue;
+    if (out.some((one) => Math.cos(one.angle - angle) > 0.5)) break;
     const label = `${town.name} ${roundKm(away)}`;
     const size = { w: measure(label, TYPE.town) + POINTER, h: 30 };
     let box = null;
     let least = ASIDE;
-    for (const one of alongEdges(size)) {
+    for (const one of [...alongEdges(size, WHOLE, 20), ...(ground ? alongEdges(size, ground, 27) : [])]) {
       const [mx, my] = middle(one);
       const off = Math.abs(((Math.atan2(my - cy, mx - cx) - angle + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
       // well clear of a label, or the town would read as its name
       if (off < least && !taken.some((other) => overlaps(one, other, 26))) [box, least] = [one, off];
     }
-    if (box) out.push({ box, label, angle });
+    if (!box) break;
+    out.push({ box, label, angle });
   }
   return out;
 }

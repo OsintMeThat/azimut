@@ -68,6 +68,15 @@ describe('the pictures', () => {
   });
 });
 
+it('points at the nearest town on the ground its pictures leave, clear of them', () => {
+  const places = cluster(4, 15.9, 45.17, 0.02);
+  const towns = [{ name: 'West', lat: 15.92, lon: 44.6, population: 1000, country: 'Yemen' }];
+  const laid = plan(places, pictures(places, TALL), { towns });
+  expect(laid.pictures.some((one) => one.box.x < 200)).toBe(true);
+  expect(laid.pointers.map((one) => one.label)).toEqual(['West 60 km']);
+  expect(covered(laid)).toEqual([]);
+});
+
 it('goes no closer on one spot than says something of the ground round it, nor than its imagery', () => {
   const one = [place(1, 15.9, 45.17)];
   expect(plan(one).view.zoom).toBeGreaterThan(13);

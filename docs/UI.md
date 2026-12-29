@@ -6892,11 +6892,15 @@ never posts, and pressing Post on X or Bluesky stays the analyst's.
     Countries are drawn as the globe inset draws them: Ukraine whole with Crimea and the
     Donbas, an area whose status is open in no country's colour. The country is the one
     the case holds for the place, else the nearest town's; on the Golan, which the
-    geocoder puts in Israel, it is Syria. On satellite, up to five towns are named; a map
-    that holds none points at the nearest one past its edge, with how far it is from the
-    places (*Al Hazm 49 km*, up to 150 km, or 75 km when a nearer one lies hidden on the
-    map). They come from the app's own gazetteer (`GET /api/geo/towns`), written as an
-    English map does, and are credited when one is named. The Map ground names its own.
+    geocoder puts in Israel, it is Syria. One the outlines do not have (Singapore, Monaco,
+    Malta) is its name and the spot among its neighbours, no other lit for it. On
+    satellite, up to five towns are named; a map that names none points at the nearest one
+    past its edge, with how far it is from the places (*Al Hazm 49 km*, up to 150 km), and
+    at the next one (75 km) when it lies another way. No town is pointed at past a nearer
+    one that is not said. They come from the app's own gazetteer (`GET /api/geo/towns`:
+    the largest of the ground round the places, and the dozen nearest their middle),
+    written as an English map does, and are credited when one is named. The Map ground
+    names its own.
   - **The ground** is calmed so the marks stand out: imagery held between two
     brightnesses, its whites under the labels' and a flat desert given some relief,
     OpenStreetMap paled (`recap/ground.js`). The credit is always printed,
@@ -8311,11 +8315,11 @@ the map then draws in their place; Undo puts them back on the plate.
 An inset's **Drawn as a globe** draws it as a small globe turned to its map's middle,
 from Natural Earth's countries (public domain, shipped with the app): the sea, the
 land, the country the map looks at in the accent, a ring and a dot where it looks.
-Each country is drawn whole within the borders the United Nations recognises,
-whoever holds the ground: Crimea and the Donbas in Ukraine, Abkhazia and South
-Ossetia in Georgia, Transnistria in Moldova, the north of Cyprus in Cyprus,
-Somaliland in Somalia, Nagorno-Karabakh in Azerbaijan, the Golan in Syria, Gaza
-with the West Bank in Palestine. What the United Nations leaves open (Kashmir,
+Each country is drawn whole, whoever holds the ground: Crimea and the Donbas in
+Ukraine, Abkhazia and South Ossetia in Georgia, Transnistria in Moldova, the north of
+Cyprus in Cyprus, Somaliland in Somalia, Nagorno-Karabakh in Azerbaijan, the Golan in
+Syria, Gaza with the West Bank in Palestine. Kosovo and Taiwan have an outline of
+their own. What the United Nations leaves open (Kashmir,
 Western Sahara, the Kurils and a few others) is drawn apart, dotted round, in no
 country's colour, and a map looking at one picks out the area itself. The same
 outlines draw **Country focus**, the recap picture's locator and the site's map.

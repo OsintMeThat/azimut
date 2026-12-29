@@ -37,7 +37,7 @@ import { postFingerprint } from './post.js';
 import { momentTime, sortMoments } from './scenes.js';
 import { drawPlan } from './recap/draw.js';
 import { BACKGROUNDS, MAX_TILE_ZOOM, defaultCanvas, drawGround, groundDepth, hasAppTile, loadAppTile } from './recap/ground.js';
-import { groupKey, mapPlan, spreadOf } from './recap/layout.js';
+import { groupKey, mapPlan, middleOf, spreadOf } from './recap/layout.js';
 import { MARGIN, PAGE, TYPE } from './recap/page.js';
 import { MOST_SCENES, scenesPlan } from './recap/scenes.js';
 
@@ -277,12 +277,24 @@ export function townsBox(places) {
   };
 }
 
-/** The towns round these places, the largest first, from the app's own gazetteer: `{ towns, attribution }`. */
+/** The most points the app's gazetteer is asked the nearest towns of, at once. */
+const MOST_NEAR = 200;
+/**
+ * The towns round these places from the app's own gazetteer, the largest first: `{ towns,
+ * attribution }`. The largest of the ground round them, for the map to name, with those
+ * nearest their middle, for it to point at, and nearest each place whose country the case
+ * does not know, whatever their size.
+ */
 export async function recapTowns(places, get) {
   const box = townsBox(places);
   if (!box) return { towns: [], attribution: null };
-  const query = Object.entries(box).map(([key, value]) => `${key}=${value.toFixed(4)}`).join('&');
-  const answer = await get(`/api/geo/towns?${query}&limit=60`);
+  const [lon, lat] = middleOf(places);
+  const near = [{ lon, lat }, ...places.filter((one) => !one.country)].slice(0, MOST_NEAR);
+  const query = [
+    ...Object.entries(box).map(([key, value]) => `${key}=${value.toFixed(4)}`), 'limit=60',
+    ...near.map((one) => `near=${one.lat.toFixed(4)},${one.lon.toFixed(4)}`),
+  ].join('&');
+  const answer = await get(`/api/geo/towns?${query}`);
   return { towns: Array.isArray(answer?.towns) ? answer.towns : [], attribution: answer?.attribution ?? null };
 }
 
