@@ -119,6 +119,7 @@
     <button
       class="geo-scene"
       onclick={() => backToScene()}
+      aria-label={named}
       title={HELP.back(file)}
     >
       <Icon name="crosshair" size={13} />

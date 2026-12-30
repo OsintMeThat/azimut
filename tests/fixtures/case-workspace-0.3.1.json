@@ -2450,7 +2450,7 @@
    "link-finder": 1,
    "map-layers": 1,
    "map-plate": 2,
-   "media-library": 6,
+   "media-library": 7,
    "notebook": 1,
    "post-card": 1,
    "post-composer": 2,
@@ -2461,7 +2461,7 @@
    "wall": 2
   },
   "by_status": {
-   "confirmed": 81,
+   "confirmed": 82,
    "suggested": 3
   },
   "by_type": {
@@ -2481,7 +2481,7 @@
    "library": 1,
    "map-layer": 1,
    "map-plate": 1,
-   "media": 16,
+   "media": 17,
    "network": 1,
    "note": 3,
    "organization": 5,
@@ -2517,7 +2517,7 @@
     "library": 1,
     "map-layer": 1,
     "map-plate": 1,
-    "media": 16,
+    "media": 17,
     "network": 1,
     "note": 3,
     "organization": 5,
@@ -2532,7 +2532,7 @@
     "vessel": 1,
     "wall": 1
    },
-   "unfiled": 80
+   "unfiled": 81
   },
   "countable": 3,
   "lacks": {
@@ -2542,23 +2542,23 @@
   "linked_to": {
    "account": 4,
    "bookmark": 3,
-   "capture": 14,
+   "capture": 15,
    "claim": 22,
    "equipment-type": 5,
    "inspect-session": 1,
-   "media": 34,
+   "media": 35,
    "network": 1,
    "note": 4,
    "organization": 13,
    "person": 15,
    "place": 14,
-   "post": 6,
+   "post": 7,
    "proof": 8,
    "sheet": 3,
    "structure": 4,
    "vessel": 8
   },
-  "total": 84,
+  "total": 85,
   "unlinked": 17
  },
  "views": {

@@ -1297,6 +1297,10 @@ export async function installAppFixture(page, options = {}) {
         self_update: { state: 'idle', supported: false, reason: 'A pip install updates with its own command.', busy: null },
       });
     }
+    // no place is chosen for the cases saved online, which Settings shows beside the storage
+    if (path === '/api/saves/places') {
+      return json(route, { places: [], chosen: null, me: '', remind: 3, folder_name: 'Azimut cases', github: { repo: '', tokens: [] } });
+    }
     if (path === '/api/settings/ffmpeg') {
       return json(route, { available: true, version: 'fixture', source: 'bundled', path: '/tmp/ffmpeg' });
     }
