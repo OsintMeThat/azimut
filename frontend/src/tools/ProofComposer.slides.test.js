@@ -37,7 +37,7 @@ describe('the strip in the composer', () => {
 
   it('reads a video\'s scenes only while the proof open, or the scene shown, has one', () => {
     expect(source).toContain('slides.video = started ? star : (page?.video ?? null);');
-    const read = source.slice(source.indexOf('const id = caseState.current?.id, video = slides.video;'), source.indexOf('/** Read the video\'s scenes.'));
+    const read = source.slice(source.indexOf('const id = follow.id, video = slides.video;'), source.indexOf('/** Read the video\'s scenes.'));
     expect(read.indexOf('if (!id || !video) {')).toBeLessThan(read.indexOf('readSlides(id, video);'));
     expect(source).toContain('const stripShown = $derived(!!slides.video && (slides.gone || strip.length > 0));');
   });
@@ -55,7 +55,7 @@ describe('moving between slides', () => {
     expect(slide).toContain('save({ checked: true, then: () => finish(true) })');
     expect(slide).toContain('if (!overwritePrompt) finish(false);');
     // the name question settles the switch either way
-    expect(source).toContain('if ((await performSave(p.andPost)) && p.then) p.then();\n      settleSave?.(false);');
+    expect(source).toContain('if (name && p.then) p.then(name);\n      settleSave?.(false);');
     expect(source).toContain('oncancel={() => { overwritePrompt = null; settleSave?.(false); }}');
   });
 
@@ -121,7 +121,7 @@ describe('moving between slides', () => {
 
   it('renames and deletes a slide from its menu, the slide open renamed as its name field would', () => {
     const action = bodyOfFn('slideAction');
-    expect(action).toContain('askDelete({ name: tile.name, title: tile.title, video });');
+    expect(action).toContain('askDelete({ name: tile.name, title: tile.title, video, gives_scene: tile.row?.gives_scene });');
     expect(action).toContain('await renameSlide(tile, extra);');
     const rename = bodyOfFn('renameSlide');
     // the slide open takes the name as if typed in its field, saved with it

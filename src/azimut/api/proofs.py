@@ -107,6 +107,10 @@ class ProofIn(BaseModel):
     # The rendered export, as the data URL's body. Bounded twice: the whole request by
     # `server.BulkBodyLimit`, and the decoded picture by `MAX_EXPORT_BYTES` below.
     png_base64: str | None = None
+    # What that picture was drawn with, as Geo Proof marks it (`proof/drawnWith.js`): kept in
+    # the spec while the picture is the proof's, so To Post may send it as it is. Said beside
+    # the spec, never in it, since a program that writes a spec back would vouch for its own.
+    drawn_with: str | None = Field(default=None, max_length=64)
     # Pasted images the spec references but the case does not hold yet. They ride
     # along with the save rather than through an upload of their own, so a proof
     # the analyst never saves leaves nothing behind.
@@ -294,7 +298,7 @@ def _proof_thumb(case: Case, name: str, data: bytes | None = None) -> str | None
 #: What moves in a spec without its page moving (frontend ``proof/shownProof.js``).
 _NOT_DRAWN = frozenset({
     "azimut_proof", "title", "scene", "created_at", "updated_at", "thumb", "whenZoneStated", "picture_behind",
-    proofseen.SEEN, proofseen.LEFT,
+    "drawn_with", proofseen.SEEN, proofseen.LEFT,
 })
 
 
@@ -824,16 +828,21 @@ def save_proof(case_id: str, body: ProofIn) -> dict[str, Any]:
         if png_rel:
             spec["thumb"] = thumb_rel
         spec.pop("picture_behind", None)
+        spec.pop("drawn_with", None)
         # What the proof filed of who it shows stays as it was until the links below are.
         before = _stored_spec(spec_path)
         for key in (proofseen.SEEN, proofseen.LEFT):
             spec.pop(key, None)
             if key in before:
                 spec[key] = before[key]
+        drawn_with = body.drawn_with if png_bytes is not None else before.get("drawn_with")
         if png_bytes is None and case.resolve_inside(layout.proof_export_rel(name)).is_file():
             behind = _picture_behind(before, spec)
             if behind:
                 spec["picture_behind"] = behind
+                drawn_with = None
+        if drawn_with:
+            spec["drawn_with"] = drawn_with
 
         _write_spec(spec_path, spec)
 

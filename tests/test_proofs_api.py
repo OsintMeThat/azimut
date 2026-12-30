@@ -2267,9 +2267,10 @@ def test_the_list_gives_what_a_proof_with_no_name_is_labelled_by(client):
 # -- a program changes a proof whose picture is drawn ---------------------------------------
 
 
-def _drawn(client, cid, title="Quay", **spec):
+def _drawn(client, cid, title="Quay", drawn_with=None, **spec):
     saved = client.post(f"/api/cases/{cid}/proofs", json={
         "title": title, "spec": {"panels": [], "shapes": [], "notes": {"#fff": "Road"}, **spec}, "png_base64": _png_b64(),
+        "drawn_with": drawn_with,
     })
     assert saved.status_code == 200, saved.text
     return client.get(f"/api/cases/{cid}/proofs/{title}").json()
@@ -2293,6 +2294,29 @@ def test_a_change_without_a_picture_says_the_picture_is_behind(client):
     assert _row(client, cid)["picture_behind"] is True
     client.post(f"/api/cases/{cid}/proofs", json={"title": "Quay", "rename_from": "Quay", "spec": again, "png_base64": _png_b64()})
     assert _row(client, cid)["picture_behind"] is False
+
+
+def test_what_the_picture_was_drawn_with_is_kept_while_the_picture_is_the_proofs(client):
+    # Geo Proof reads it back to send a saved picture to Post as it is
+    cid = client.post("/api/cases", json={"name": "Drawn with"}).json()["id"]
+    spec = _drawn(client, cid, drawn_with="0123456789abcdef")
+    assert spec["drawn_with"] == "0123456789abcdef"
+
+    def save(**body):
+        client.post(f"/api/cases/{cid}/proofs", json={"title": "Quay", "rename_from": "Quay", "spec": spec, **body})
+        return client.get(f"/api/cases/{cid}/proofs/Quay").json().get("drawn_with")
+
+    # nothing drawn differently: the same picture, whatever the spec sent back says
+    spec["drawn_with"] = "f" * 16
+    assert save() == "0123456789abcdef"
+    assert _row(client, cid)["picture_behind"] is False
+    # a program that brings a picture of its own does not vouch for it with the mark it read
+    assert save(png_base64=_png_b64()) is None
+    assert save(png_base64=_png_b64(), drawn_with="0123456789abcdef") == "0123456789abcdef"
+    # nor does the mark outlive a change of the page
+    spec["notes"] = {"#fff": "Old road"}
+    assert save() is None
+    assert _row(client, cid)["picture_behind"] is True
 
 
 def test_a_rename_alone_leaves_the_picture_good(client):

@@ -5671,6 +5671,12 @@ folds its secondary buttons to icons, then shortens the name field, Save proof t
 the unsaved badge to a dot, so Proofs, Save and To Post stay whole at 1024 px with the case
 panel open.
 
+**To Post** saves the proof, then opens Post on it. With nothing to save, its saved picture
+goes as it is, at once. It is drawn and saved again first when it may no longer match the
+page: drawn by another version of Azimut, or printing a handle, a logo, coordinates or a
+time that changed since (`proof/drawnWith.js`, kept in the spec as `drawn_with`). What is
+typed while a save is under way stays, marked unsaved.
+
 **New proof** opens a window of the case's pictures. On the left, where they come from:
 **All**, then **Satellite**, **Videos**, **Collages**, **Screenshots** and **Photos**, each
 with its count and left out when the case holds none (`lib/newProof.js`). A frame or a

@@ -89,11 +89,11 @@ describe('Proof Composer header', () => {
     expect(source).toContain('kind="proofs"');
     expect(source).toContain('confirmLabel="Export here"');
     expect(source).toContain('onchosen={useExportFolder}');
-    expect(source).toContain('api.post(`/api/cases/${cid}/proofs/${encodeURIComponent(savedName)}/export`)');
+    expect(source).toContain('api.post(`/api/cases/${cid}/proofs/${encodeURIComponent(landed)}/export`)');
     expect(source).toContain('/proofs/export/reveal`');
     // a save that stops to check a point resumes the export once it lands
-    expect(source).toContain('if (dirty || !savedName || pictureBehind) await save({ then: exportProof });');
-    expect(source).toContain('if (dirty || !savedName || pictureBehind) return;');
+    expect(bodyOfFn('exportProof')).toContain('let landed = !dirty && !pictureBehind ? savedName : null;');
+    expect(bodyOfFn('exportProof')).toContain('if (!landed) return;');
   });
 
   it('uses Copy as the main action and keeps export choices in the compact menu', () => {
@@ -461,7 +461,7 @@ describe('Proof naming', () => {
     expect(perform).toContain("const read = await fetchAllEntities(c.id, { types: ['proof'] }).catch(() => null);");
     expect(perform).toContain("proof.title = freeDefaultName(proof.title, 'proof', proofEntities);");
     // before the payload names the file
-    expect(perform.indexOf('freeDefaultName')).toBeLessThan(perform.indexOf('title: proof.title,'));
+    expect(perform.indexOf('freeDefaultName')).toBeLessThan(perform.indexOf('const sent = docSnapshot();'));
   });
 
   it('names the proof in the header and nowhere else, a technical name never shown there', () => {
@@ -475,8 +475,8 @@ describe('Proof naming', () => {
   });
 
   it('renames in place: saving sends the bound slug so the backend moves the file', () => {
-    expect(source).toContain('rename_from: savedName,');
-    expect(source).toContain('title: proof.title,');
+    expect(bodyOfFn('performSave')).toContain('const from = savedName;');
+    expect(source).toContain('rename_from: from, title: spec.title, spec, png_base64: png, drawn_with: drawn, assets,');
   });
 
   it('asks before an unbound proof takes a name the analyst typed and another proof holds', () => {
@@ -718,8 +718,14 @@ describe('Proof Composer panel and overlay transforms', () => {
     expect(bodyOfFn('endSurfaceCrop')).toContain('applySurfaceCrop(item, selection)');
     expect(bodyOfFn('applySurfaceCrop')).not.toContain('cropDraft =');
     expect(bodyOfFn('discardSurfaceCrop')).not.toContain('applySurfaceCrop');
-    // saving or copying the picture keeps a box still under its marks…
-    expect(bodyOfFn('exportPng')).toContain('endSurfaceCrop();');
+    // what saves, sends, copies or leaves the page keeps a box still under its marks, before
+    // it reads whether anything changed…
+    expect(bodyOfFn('settleCrop')).toContain('endSurfaceCrop();');
+    for (const fn of ['pageCanvas', 'save', 'settleSlide', 'mayLeave', 'exportProof', 'exportSlides', 'postSlides']) {
+      const body = bodyOfFn(fn);
+      expect(body, fn).toContain('settleCrop();');
+      if (body.includes('dirty')) expect(body.indexOf('settleCrop();'), fn).toBeLessThan(body.search(/\bdirty\b/));
+    }
     // …and Escape drops it, like every other draft in this tool
     expect(source).toMatch(/Escape' && cropSurfaceId\) \{\s*\n\s*discardSurfaceCrop\(\);/);
     // a surface on its way out of the proof takes its draft with it
@@ -805,16 +811,16 @@ describe('the points a proof states', () => {
     // a proof made from a scene writes its time and reads the case again after the save,
     // which may mark it changed: the point still goes in its layer
     const save = bodyOfFn('save');
-    expect(save).toContain('if ((await performSave(andPost)) && then) then();');
+    expect(save).toContain('const name = await performSave(andPost);\n    if (name && then) then(name);');
     expect(save).not.toContain('!dirty) then()');
     const perform = bodyOfFn('performSave');
-    expect(perform).toContain('return true;');
+    expect(perform).toContain('return result.name;');
     expect(perform).toContain('return false;');
   });
 
   it('keeps what asked for the save through the question about a proof of the same name', () => {
     expect(bodyOfFn('save')).toContain("overwritePrompt = { slug: slugify(proof.title, 'proof'), andPost, then };");
-    expect(source).toContain('if ((await performSave(p.andPost)) && p.then) p.then();');
+    expect(source).toContain('const name = await performSave(p.andPost);\n      if (name && p.then) p.then(name);');
   });
 
   it('caps the list where the engine caps it', () => {
@@ -1384,7 +1390,7 @@ describe('the unsaved badge', () => {
     );
     const reset = source.slice(source.indexOf('function resetDoc'), source.indexOf('async function backToHome'));
 
-    expect(save).toContain('savedSnapshot = docSnapshot();');
+    expect(save).toContain('savedSnapshot = moved ? JSON.stringify({ ...JSON.parse(sent), title: result.title }) : docSnapshot();');
     expect(open).toContain('savedSnapshot = docSnapshot();');
     expect(reset).toContain('savedSnapshot = null;');
   });
@@ -1456,7 +1462,8 @@ describe('Proof Composer — what the proof says about itself', () => {
 
   it('hands the date and its clock to the post it opens', () => {
     expect(source).toContain('when: proof.when,');
-    expect(source).toContain('whenZone: result.when_zone ?? null,');
+    expect(source).toContain('showInPost({ title: result.title, png: result.png, whenZone: result.when_zone });');
+    expect(bodyOfFn('showInPost')).toContain('whenZone: whenZone ?? null,');
   });
 });
 
@@ -1649,7 +1656,7 @@ describe('Proof Composer scene', () => {
 
   it('never sends the scene with a save, and writes the held one, or the one its frames found, after it', () => {
     const save = bodyOfFn('performSave');
-    expect(save).toContain('spec: { ...toSpec(proof), seen: seenSent },');
+    expect(save).toContain('const spec = { ...JSON.parse(sent), seen: seenSent };');
     expect(save).not.toMatch(/scene:/);
     // every save, so an older proof made by hand takes its scene up when it is saved
     expect(save.indexOf('await scene.flush();')).toBeGreaterThan(save.indexOf('savedName = result.name;'));
@@ -1671,8 +1678,8 @@ describe('Proof Composer scene', () => {
   });
 
   it('draws the badge on the picture, so the export carries what the canvas shows', () => {
-    // the panel's group is on the page layer, which is what exportPng renders
-    expect(bodyOfFn('exportPng')).toContain('return docLayer.toDataURL(');
+    // the panel's group is on the page layer, which is what a save draws
+    expect(bodyOfFn('pageCanvas')).toContain('return docLayer.toCanvas(');
     expect(bodyOfFn('rebuild')).toContain('if (badges.has(panel.id)) shown.layer.add(sceneBadgeNode(badges.get(panel.id), shown.size, box.scale));');
     expect(source).toContain('[...badges],');
     expect(source).toContain('const badges = $derived(sceneBadges(proof.sceneBadge, sceneFrames, scene.star, scene.moments));');

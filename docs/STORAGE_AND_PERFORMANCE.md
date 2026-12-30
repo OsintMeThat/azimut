@@ -994,6 +994,16 @@ removed (2026-10-23):
 | A free provider's imagery on a flat map | asked in batches, a handful of requests a screen |
 | Turning the map | its address written once the turn ends |
 
+And the tabs, each a wait measured on a case of 700 media and removed (2026-12-30):
+
+| In the tabs | Held to |
+|---|---|
+| A tool out of sight | reads the case again when it is back in front, not at every change (`followCase`, `lib/caseFollow.svelte.js`) |
+| The case's media, asked by several tools after one change | one request, shared while it is on its way (`lib/caseLists.js`) |
+| A proof's picture | encoded in a worker, so the page never freezes (`lib/pngPicture.js`) |
+| To Post on a proof with nothing to save | nothing drawn or written |
+| A save of a proof | one read of its video's scenes |
+
 ## How it is verified
 
 - **Graph contract** (`tests/test_repository.py`): entity/link/folder CRUD,

@@ -40,6 +40,9 @@ vi.mock('../lib/composer.js', async (original) => ({
   },
 }));
 
+// nor encodes one
+vi.mock('../lib/pngPicture.js', () => ({ pngBase64: async () => 'cGljdHVyZQ==', pngBlob: async () => new Blob([]) }));
+
 const { api } = vi.hoisted(() => ({
   api: { get: vi.fn(), put: vi.fn(async () => ({})), post: vi.fn(async () => ({})), del: vi.fn(async () => ({})) },
 }));

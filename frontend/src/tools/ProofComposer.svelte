@@ -178,6 +178,10 @@
   import { defaultProofTemplate } from '../lib/proofTemplates.js';
   import { MARK_OUTLINE, addMark, dragMark, markInCorner, newAzimutMark } from '../lib/proofMark.js';
   import { ENDED, defaultEnds, endAttrs, endsOf, headsFor } from '../lib/lineEnds.js';
+  import { followCase } from '../lib/caseFollow.svelte.js';
+  import { sharedMedia } from '../lib/caseLists.js';
+  import { pngBase64, pngBlob } from '../lib/pngPicture.js';
+  import { drawnWith } from './proof/drawnWith.js';
   import { watermarkNodes, watermarkPlace } from '../lib/proofWatermark.js';
   import WatermarkList from '../components/WatermarkList.svelte';
   import { PROOF_TEMPLATE_HELP } from '../lib/proofTemplateHelp.js';
@@ -480,9 +484,10 @@
   const noteOffer = proofOffer({ saved: savedForNote, unsaved: () => dirty || !savedName });
   offerPuts('proof', () => (proofHasContent ? [noteOffer] : []));
 
+  /** The case as the lists below follow it: read again once Geo Proof is in front. */
+  const follow = followCase();
   $effect(() => {
-    const id = caseState.current?.id;
-    caseState.rev;
+    const id = follow.id, rev = follow.rev;
     if (!id) {
       proofEntities = [];
       presentPaths = new Set();
@@ -492,7 +497,7 @@
     fetchAllEntities(id, { types: ['proof'] })
       .then((list) => { if (live) proofEntities = list; })
       .catch(() => { if (live) proofEntities = []; });
-    Promise.all([api.get(`/api/cases/${id}/media`), api.get(`/api/cases/${id}/satellite`)])
+    Promise.all([sharedMedia(id, rev), api.get(`/api/cases/${id}/satellite`)])
       .then(([media, sat]) => {
         if (!live) return;
         presentPaths = new Set([...media, ...sat].map((it) => it.path));
@@ -549,9 +554,8 @@
       if (run === tiesRun) sceneTies = [];
     }
   }
-  const tiesCase = $derived(caseState.current?.id ?? null);
   $effect(() => {
-    const id = tiesCase, panels = untiedPanels;
+    const id = follow.id, panels = untiedPanels;
     untrack(() => readTies(id, panels));
   });
   // Who and what the proof shows, the case answering for the list.
@@ -583,7 +587,7 @@
   const sceneVideo = $derived(scene.view?.video ?? null);
   let sceneHue = $state(undefined);
   $effect(() => {
-    const video = sceneVideo, id = caseState.current?.id, name = savedName, draft = scene.draft;
+    const video = sceneVideo, id = follow.id, name = savedName, draft = scene.draft;
     if (!video || !id) return;
     // the strip under the canvas has read this video's scenes already
     if (slides.answer?.video === video) {
@@ -634,7 +638,7 @@
   });
 
   $effect(() => {
-    const id = caseState.current?.id, video = slides.video;
+    const id = follow.id, video = slides.video;
     clearTimeout(slidesTimer);
     if (!id || !video) {
       slidesRun += 1;
@@ -708,6 +712,8 @@
   // and the tab stay where they stand, and nothing is written. A time in hand with a change
   // stays; the read is made again once it is applied or dropped.
   function rereadScenes() {
+    // what a nudge still waiting asked for is read now
+    clearTimeout(slidesTimer);
     readSlides();
     // a capture gathered by a scene meanwhile points the proof's panels at it
     readTies();
@@ -756,13 +762,19 @@
    * about, anything else is saved first. True once the composer may move on.
    */
   async function settleSlide() {
+    settleCrop();
     const plan = switchPlan({
       started: proofStarted, dirty, saved: !!savedName,
       panels: proof.panels.length + proof.published.length, pastes: proof.pastes.length, facts: typedFacts(),
     });
     if (plan === 'open' || plan === 'drop') return true;
     if (plan === 'ask') return mayLeave();
-    return saveSlide();
+    // a word typed while a picture was encoded goes in too, and is asked about past a few saves
+    for (let saves = 0; saves < 4; saves += 1) {
+      if (!(await saveSlide())) return false;
+      if (!dirty) return true;
+    }
+    return mayLeave();
   }
 
   // The switch's save, settled by the overwrite question when it asks one.
@@ -817,6 +829,7 @@
       switching = false;
       heading = null;
       headingTile = null;
+      settleReload();
     }
   }
   let headingTile = null;
@@ -887,7 +900,17 @@
       requestAnimationFrame(fit);
     } finally {
       switching = false;
+      settleReload();
     }
+  }
+
+  // A slide saved on the way to another owes the case a reading: made once the next one is
+  // open, since every list read again for it would stand ahead of that slide in the queue.
+  let reloadOwed = false;
+  function settleReload() {
+    if (!reloadOwed) return;
+    reloadOwed = false;
+    reloadCase().catch(() => {}); // the next change reads it
   }
 
   /** A tile's menu, or the page of a scene still to prove. */
@@ -981,6 +1004,7 @@
     const caseId = caseState.current?.id;
     const video = slides.video;
     if (!caseId || !video || switching) return;
+    settleCrop();
     if (proofStarted && (dirty || pictureBehind) && hasProofCanvasContent(proof) && !(await saveSlide())) return;
     try {
       const done = await api.post(`/api/cases/${caseId}/proofs/series-export`, { video });
@@ -1003,6 +1027,7 @@
   async function postSlides() {
     const video = slides.video;
     if (!caseState.current?.id || !video || switching) return;
+    settleCrop();
     if (proofStarted && (dirty || pictureBehind) && hasProofCanvasContent(proof) && !(await saveSlide())) return;
     startPost('video', [video]);
   }
@@ -1895,6 +1920,7 @@
   // one has changes not saved, so nothing is dropped without the analyst saying so.
   let leaving = $state(null); // { answer(ok) }
   function mayLeave() {
+    settleCrop();
     if (!proofStarted || !dirty) return Promise.resolve(true);
     leaving?.answer(false);
     return new Promise((resolve) => {
@@ -1911,7 +1937,7 @@
   // read again and shown where it stands, one step that Undo takes back. Over changes not
   // saved nothing moves: a word says a save writes over the other version, and shows it.
   let held = null; // the open proof as the case last answered it, `{ name, shown }`
-  let holding = null; // the read of it a save asked for, while it is out
+  let holding = Promise.resolve(); // the read of it a save asked for, while it is out
   let laying = false; // a proof is being opened, its pictures on their way
   let pictureBehind = false; // the saved picture is older than the words read again
   let toldOver = ''; // the version already told of over changes not saved
@@ -2005,7 +2031,8 @@
     try {
       // the canvas is drawn a frame later than its state: it is drawn now, then read
       rebuild();
-      const picture = exportPng().split(',')[1];
+      const picture = await pngBase64(pageCanvas());
+      if (!still()) return;
       const done = await api.put(`/api/cases/${caseId}/proofs/${encodeURIComponent(name)}/picture`, {
         png_base64: picture, behind: saved.picture_behind,
       });
@@ -3372,6 +3399,17 @@
     const moved = !!selection && !sameBox(selection, cropStart);
     discardSurfaceCrop();
     if (item && moved) applySurfaceCrop(item, selection);
+  }
+
+  /**
+   * A box still under its crop marks belongs to the proof, not to the view: what saves,
+   * sends, copies or leaves the page keeps it first, like clicking away does. Asked before
+   * `dirty` is read, since the marks alone never set it.
+   */
+  function settleCrop() {
+    if (!cropSurfaceId) return;
+    endSurfaceCrop();
+    rebuild();
   }
 
   const sameBox = (a, b) => !!a && !!b
@@ -7197,13 +7235,9 @@
 
   // ---- persistence -------------------------------------------------------------------------
 
-  function exportPng() {
-    // A box still under its crop marks belongs to the document, not to the view:
-    // saving or copying from inside crop mode keeps it, like clicking away does.
-    if (cropSurfaceId) {
-      endSurfaceCrop();
-      rebuild();
-    }
+  /** The page at the size it is exported, on a canvas of its own that nothing draws on again. */
+  function pageCanvas() {
+    settleCrop();
     const { width, height } = measureDoc();
     // a published picture is exported at the size it was published
     const { pixelRatio } = proofExportOptions(width, height, { native: isPublishedProof(proof) });
@@ -7216,7 +7250,7 @@
       stage.position({ x: 0, y: 0 });
       stage.width(width);
       stage.height(height);
-      return docLayer.toDataURL({ x: 0, y: 0, width, height, pixelRatio });
+      return docLayer.toCanvas({ x: 0, y: 0, width, height, pixelRatio });
     } finally {
       stage.scale(prevScale);
       stage.position(prevPos);
@@ -7239,7 +7273,7 @@
     copying = true;
     try {
       await fontReady;
-      const blob = await (await fetch(exportPng())).blob();
+      const blob = await pngBlob(pageCanvas());
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
       toast('Proof image copied. Paste it anywhere', 'ok');
     } catch (e) {
@@ -7261,13 +7295,20 @@
     if (!proofHasContent || exporting || saving) return;
     exporting = true;
     try {
-      if (dirty || !savedName || pictureBehind) await save({ then: exportProof });
-      // A failed save leaves the proof dirty; a title collision opens the
-      // overwrite prompt without binding a name. In either case there is no
-      // confirmed PNG to copy yet.
-      if (dirty || !savedName || pictureBehind) return;
+      // The picture as it stood at the press, whatever is typed while it is saved. A failed
+      // save has none to copy; a question asked on the way (a name taken, a point to check)
+      // ends this one, and the export goes on from the answer.
+      settleCrop();
+      let landed = !dirty && !pictureBehind ? savedName : null; // the name it is saved under
+      if (!landed) {
+        await save({ then: (name) => {
+          landed = name;
+          if (!exporting) exportProof();
+        } });
+      }
+      if (!landed) return;
       const cid = caseState.current.id;
-      const result = await api.post(`/api/cases/${cid}/proofs/${encodeURIComponent(savedName)}/export`);
+      const result = await api.post(`/api/cases/${cid}/proofs/${encodeURIComponent(landed)}/export`);
       exportDir = result.folder;
       toast(`${result.file} written to ${destinationLabel(result.folder)}`, 'ok', 5200, {
         label: 'Show',
@@ -7444,6 +7485,7 @@
 
   async function save({ andPost = false, checked = false, then = null } = {}) {
     if (!hasProofCanvasContent(proof) || saving) return;
+    settleCrop();
     // A point the imagery proposed is the middle of a capture until somebody looks.
     // A save files it on the case map and a post publishes it, so each one is shown
     // on the map first. `then` is what asked for the save, resumed once it lands.
@@ -7452,6 +7494,7 @@
       checking = { rows, at: 0, andPost, then };
       return;
     }
+    if (andPost && (goingToPost || (await postAsSaved()))) return;
     // The name in the header is the filename. A bound proof writes back over
     // itself, and renaming it moves the file — the backend refuses a rename onto
     // a name another proof holds. An unbound proof landing on a name the analyst
@@ -7463,7 +7506,8 @@
     }
     // What asked for the save (a point into a layer, an export) goes on once it landed,
     // whatever the save moved after it: a scene's time written, the case read again.
-    if ((await performSave(andPost)) && then) then();
+    const name = await performSave(andPost);
+    if (name && then) then(name);
   }
 
   /** The point on screen is right, or was moved: on to the next one, or the save. */
@@ -7482,7 +7526,63 @@
     if (later && !dirty) toast('Unchecked points stay off the case map until you check them.', 'warn', 5200);
   }
 
-  /** Save the proof; true once it is saved. */
+  // The built file of this tool is named after what it holds and what it imports, so its name
+  // changes with whatever draws a page.
+  const PROGRAM = import.meta.url.split(/[?#]/)[0].split('/').pop();
+  /** What the picture owes to more than the proof, for a later To Post (`proof/drawnWith.js`). */
+  const pictureMark = () => drawnWith({
+    program: PROGRAM, fontMissing: ownFontMissing(proof.font),
+    signature: proof.signature, signatureText: proof.signatureText, watermarks: proof.watermarks,
+    footerCoords: proof.footerCoords, badges, coordFormat: prefs.coordFormat,
+    handle: prefs.signatureHandle?.trim(), logo: sigImg ? `${prefs.logoRev || 0}.${prefs.picturesRev}` : '',
+  });
+
+  /** Post, opened on this proof as the case holds it. */
+  function showInPost({ title, png, whenZone = null }) {
+    uiState.postProof = {
+      title,
+      // What the post is written from, when the proof carries one.
+      description: proof.description,
+      // The date and the clock the save read it on, for a post template with #date.
+      when: proof.when,
+      whenZone: whenZone ?? null,
+      // the times it states in its video, for a post template with #timecode
+      moments: scene.star ? scene.moments.map(({ start, end }) => ({ start, end: end ?? null })) : [],
+      // every point, one per line: the post cites the first and carries the rest
+      coordsText: coordsPostLines(proofCoordsLines(proof, prefs.coordFormat)).join('\n'),
+      source: displayedSource,
+      // the credits when the footer prints them, then the app, as the plate says it
+      attribution: proof.footerCredits === true ? attributionLine(proof.panels) : footerLine(proof),
+      png,
+    };
+    uiState.tool = 'post';
+  }
+
+  /**
+   * To Post on a proof with nothing to save: its saved picture goes as it is, nothing drawn
+   * or written. True once Post has it, or once another page took its place, which drops the
+   * press. The case is asked for the proof first, since a program may have changed it, and a
+   * picture that no longer matches the page (another handle or logo in Settings, a time moved
+   * in Inspect, drawn by another build) is left to the save.
+   */
+  let goingToPost = false; // the case is being asked, so a second press adds nothing
+  async function postAsSaved() {
+    const name = savedName, caseId = caseState.current?.id, page = docKey;
+    if (!name || !caseId || dirty || pictureBehind || laying || scene.held) return false;
+    goingToPost = true;
+    const saved = await holding
+      .then(() => api.get(`/api/cases/${caseId}/proofs/${encodeURIComponent(name)}`))
+      .catch(() => null)
+      .finally(() => (goingToPost = false));
+    if (docKey !== page || caseState.current?.id !== caseId) return true;
+    if (savedName !== name || dirty) return false;
+    if (!saved?.thumb || saved.picture_behind || held?.name !== name || held.shown !== shownProof(saved)) return false;
+    if (saved.drawn_with !== pictureMark()) return false;
+    showInPost({ title: proof.title, png: `proofs/${name}.png`, whenZone: proof.when?.trim() ? saved.whenZoneStated : null });
+    return true;
+  }
+
+  /** Save the proof; the name it is saved under, or false. */
   async function performSave(andPost = false) {
     if (!hasProofCanvasContent(proof) || saving) return false;
     saving = true;
@@ -7499,7 +7599,13 @@
         proof.title = freeDefaultName(proof.title, 'proof', proofEntities);
       }
       await fontReady;
-      const dataUrl = exportPng();
+      // The page as it stands now is what is saved. Its picture is encoded while the analyst
+      // goes on, so what they change meanwhile is told apart below and stays to save.
+      const page = docKey;
+      const picture = pageCanvas(); // first, since it settles a crop still under its marks
+      const sent = docSnapshot();
+      const printed = JSON.stringify([...badges]);
+      const drawn = pictureMark();
       // Pasted images the case does not hold yet ride along with the spec; the
       // ones already written are named by their content, so they need no resend.
       const assets = [...new Set(proof.pastes.map((p) => p.asset))]
@@ -7507,29 +7613,39 @@
         .filter(({ entry }) => entry?.pending && entry.data)
         .map(({ name, entry }) => ({ name, data: entry.data }));
       const seenSent = seen.asked();
+      const spec = { ...JSON.parse(sent), seen: seenSent };
+      const from = savedName;
+      const png = await pngBase64(picture);
       const result = await api.post(`/api/cases/${c.id}/proofs`, {
-        rename_from: savedName,
-        title: proof.title,
-        spec: { ...toSpec(proof), seen: seenSent },
-        png_base64: dataUrl.split(',')[1],
-        assets,
+        rename_from: from, title: spec.title, spec, png_base64: png, drawn_with: drawn, assets,
       });
+      if (docKey !== page || caseState.current?.id !== c.id) {
+        // it is saved, and the page is no longer its own: nothing of it is laid there
+        toast(`Proof saved: ${result.png}`, 'ok');
+        await reloadCase();
+        return false;
+      }
+      const moved = docSnapshot() !== sent || JSON.stringify([...badges]) !== printed;
       for (const { name } of assets) {
         const entry = pasteAssets.get(name);
         if (entry) entry.pending = false;
       }
       savedName = result.name;
-      proof.title = result.title;
+      if (proof.title === spec.title) proof.title = result.title;
       const seenLeft = seen.answer(result.seen?.rows, seenSent);
-      dirty = false;
-      savedSnapshot = docSnapshot();
+      dirty = moved;
+      savedSnapshot = moved ? JSON.stringify({ ...JSON.parse(sent), title: result.title }) : docSnapshot();
       pictureBehind = false;
+      savedThumb = { name: result.name, thumb: result.thumb ?? null };
       holdSaved(c.id, result.name);
       // the time a proof never saved was holding goes in now, through its own route, and
       // the scene the frames of one made by hand found is taken up the same way
       await scene.flush();
-      await reloadCase();
-      savedThumb = { name: result.name, thumb: result.thumb ?? null };
+      // Post opens on it at once, the case read again behind it; another slide opens first
+      // the same way (`settleReload`)
+      if (andPost && docKey === page) showInPost({ title: result.title, png: result.png, whenZone: result.when_zone });
+      if (slide) reloadOwed = true;
+      else await reloadCase();
       void sayStillGeolocating(c.id, result.name);
       if (!slide) toast(`Proof saved: ${result.png}`, 'ok');
       else if (unchecked) toast(`Saved ${ownName(result.title, 'proof') || 'the slide'} · ${unchecked === 1 ? '1 point' : `${unchecked} points`} still to check, kept off the map`, 'warn', 5200);
@@ -7537,7 +7653,7 @@
       // the tip card's moment, unless the work goes on: another slide, Post, or the
       // export this save was for, which has its own
       if (!slide && !andPost && !exporting) workDone();
-      void readKin(c.id, result.id, result.name);
+      if (!slide) void readKin(c.id, result.id, result.name);
       // The points this proof carries, filed already. The server answers with
       // nothing at all when the case already holds them, so a re-save stays quiet.
       if (result.place?.filed?.length) toast(placedLabel(result.place.filed), 'ok', 2600);
@@ -7549,26 +7665,7 @@
       // until the analyst says otherwise, so it is a question, not a cleanup.
       orphanOffer = result.orphans?.length ? result.orphans : null;
       offersOf = { name: result.name, title: result.title };
-      if (andPost) {
-        uiState.postProof = {
-          title: result.title,
-          // What the post is written from, when the proof carries one.
-          description: proof.description,
-          // The date and the clock the save read it on, for a post template with #date.
-          when: proof.when,
-          whenZone: result.when_zone ?? null,
-          // the times it states in its video, for a post template with #timecode
-          moments: scene.star ? scene.moments.map(({ start, end }) => ({ start, end: end ?? null })) : [],
-          // every point, one per line: the post cites the first and carries the rest
-          coordsText: coordsPostLines(proofCoordsLines(proof, prefs.coordFormat)).join('\n'),
-          source: displayedSource,
-          // the credits when the footer prints them, then the app, as the plate says it
-          attribution: proof.footerCredits === true ? attributionLine(proof.panels) : footerLine(proof),
-          png: result.png,
-        };
-        uiState.tool = 'post';
-      }
-      return true;
+      return result.name;
     } catch (e) {
       toast(`Save failed: ${e.message}${slide ? '. Still on this slide' : ''}`, 'danger', 6000);
       return false;
@@ -9370,7 +9467,8 @@
     onconfirm={async () => {
       const p = overwritePrompt;
       overwritePrompt = null;
-      if ((await performSave(p.andPost)) && p.then) p.then();
+      const name = await performSave(p.andPost);
+      if (name && p.then) p.then(name);
       settleSave?.(false);
     }}
     oncancel={() => { overwritePrompt = null; settleSave?.(false); }}
