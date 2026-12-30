@@ -618,7 +618,8 @@ class SqliteCase:
         # SQLite shows uncommitted rows to the connection that wrote them and to no
         # other, so a planner that adds an entity and then reads it back would find
         # nothing. Never closed here — the batch owns its lifetime.
-        ambient = getattr(self._local, "conn", None)
+        # A `reading()` lends one the same way, with no transaction open on it.
+        ambient = getattr(self._local, "conn", None) or getattr(self._local, "reader", None)
         if ambient is not None:
             yield ambient
             return
@@ -626,6 +627,27 @@ class SqliteCase:
         try:
             yield conn
         finally:
+            conn.close()
+
+    @contextmanager
+    def reading(self) -> Iterator[None]:
+        """One connection for every read made inside, on this thread.
+
+        Opening a connection costs more than a lookup by id, and a list that asks two
+        questions per file opened hundreds of them. No transaction is held: each read
+        sees the case as it is when it is made, nothing waits on it, and a write made
+        inside takes a connection of its own. Inside another one, or a `batch()`, it
+        changes nothing, so any function may ask for it whoever calls it.
+        """
+        if (getattr(self._local, "conn", None) or getattr(self._local, "reader", None)) is not None:
+            yield
+            return
+        conn = self._open()
+        self._local.reader = conn
+        try:
+            yield
+        finally:
+            self._local.reader = None
             conn.close()
 
     def _open(self) -> sqlite3.Connection:
@@ -655,7 +677,8 @@ class SqliteCase:
         ambient = getattr(self._local, "conn", None)
         if ambient is not None:
             return op(ambient)
-        with self._connect() as conn:
+        conn = self._open()
+        try:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 result = op(conn)
@@ -664,6 +687,8 @@ class SqliteCase:
             except BaseException:
                 conn.execute("ROLLBACK")
                 raise
+        finally:
+            conn.close()
 
     @contextmanager
     def batch(self) -> Iterator[None]:

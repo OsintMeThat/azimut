@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 import sqlite3
@@ -21,7 +22,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, Collection
 
 from . import config, layout
 from .caselayout import (
@@ -1382,6 +1383,24 @@ class Case(CaseStore):
         if not candidate.is_relative_to(root.resolve()):
             raise CaseError("path escapes the case directory")
         return candidate
+
+    def on_disk(self, relatives: Collection[str]) -> set[str]:
+        """Which of these case files are there, each folder read once: a list of seven hundred
+        media asks it of every thumbnail, and they all stand in one folder. A name the folder
+        does not list as it is written is asked for by itself, so a filesystem that ignores
+        case or writes accents its own way answers as `exists` would."""
+        listed: dict[str, set[str]] = {}
+        found = set()
+        for relative in dict.fromkeys(relatives):
+            folder, _, name = relative.rpartition("/")
+            if folder not in listed:
+                try:
+                    listed[folder] = set(os.listdir(self.resolve_inside(folder)))
+                except OSError:
+                    listed[folder] = set()
+            if name in listed[folder] or self.resolve_inside(relative).exists():
+                found.add(relative)
+        return found
 
 
 # -- folders in the workspace that are not cases yet --------------------------

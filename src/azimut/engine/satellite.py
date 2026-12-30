@@ -22,6 +22,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
+from ..casestore import one_reading
 from ..repository import EntityStatus
 from ..workspace import Case, CaseError
 from . import comparisons, continents, copernicus_credit, horizon_views
@@ -1254,6 +1255,7 @@ def _geo_by_point(
 MAP_MEDIA_KINDS = ("image", "video")
 
 
+@one_reading
 def media_index(case: Case) -> list[dict[str, Any]]:
     """Located images and videos as map rows, newest first — one row per point.
 

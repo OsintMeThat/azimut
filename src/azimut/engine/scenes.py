@@ -63,6 +63,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from .. import layout
+from ..casestore import one_reading
 from ..workspace import CaseError
 from . import geo as geo_engine
 from . import inspect as inspect_engine
@@ -208,22 +209,34 @@ def panel_sources(spec: dict[str, Any]) -> list[str]:
     return _panel_sources(spec)
 
 
-def _parent_video(case: Case, item: dict[str, Any], cache: dict[str, str | None]) -> str | None:
-    """The clip a frame was cut from, as the case holds it now."""
+def _read_parents(case: Case, items: list[dict[str, Any]], parents: dict[str, str | None]) -> None:
+    """The clip each of these frames was cut from, as the case holds it now, asked for the
+    whole list at once and kept in ``parents`` by the frame's entity."""
+    asked = {
+        entity_id for item in items
+        if isinstance(entity_id := item.get("entity_id"), str) and entity_id and entity_id not in parents
+    }
+    if not asked:
+        return
+    parents.update(dict.fromkeys(asked))
+    # in the order the case recorded them, so the first video a frame derives from is its own
+    links = [
+        link for link in case.links_touching(sorted(asked), types=[link_engine.DERIVED_FROM])
+        if link["from"] in asked
+    ]
+    held = {entity["id"]: entity for entity in case.entities_by_ids([link["to"] for link in links])}
+    for link in links:
+        parent = held.get(link["to"])
+        if parents[link["from"]] or parent is None or parent.get("type") != "media":
+            continue
+        parents[link["from"]] = link_engine.artifact_path(parent) or None
+
+
+def _parent_video(item: dict[str, Any], parents: dict[str, str | None]) -> str | None:
+    """The clip a frame was cut from: the file it derives from, else the one its record names."""
     entity_id = item.get("entity_id")
-    if isinstance(entity_id, str) and entity_id:
-        if entity_id not in cache:
-            cache[entity_id] = None
-            for link in case.links_of(entity_id):
-                if link["type"] != link_engine.DERIVED_FROM or link["from"] != entity_id:
-                    continue
-                parent = case.get_entity(link["to"])
-                path = link_engine.artifact_path(parent) if parent else None
-                if parent and parent.get("type") == "media" and path:
-                    cache[entity_id] = path
-                    break
-        if cache[entity_id]:
-            return cache[entity_id]
+    if isinstance(entity_id, str) and parents.get(entity_id):
+        return parents[entity_id]
     recorded = (item.get("source") or {}).get("from")
     return recorded if isinstance(recorded, str) and recorded else None
 
@@ -238,12 +251,15 @@ Origins = dict[str, tuple[str, float | None]]
 
 def _cut_frames(case: Case, items: list[dict[str, Any]], parents: dict[str, str | None]) -> dict[str, tuple[str, float]]:
     origins: dict[str, tuple[str, float]] = {}
-    for item in items:
-        source = item.get("source")
-        if not isinstance(source, dict) or source.get("type") != "inspect" or source.get("op") != FRAME_OP:
-            continue
-        moment = _seconds(source.get("time"))
-        video = _parent_video(case, item, parents)
+    cut = [
+        item for item in items
+        if isinstance(source := item.get("source"), dict)
+        and source.get("type") == "inspect" and source.get("op") == FRAME_OP
+    ]
+    _read_parents(case, cut, parents)
+    for item in cut:
+        moment = _seconds(item["source"].get("time"))
+        video = _parent_video(item, parents)
         if moment is not None and video:
             origins[item["path"]] = (video, moment)
     return origins
@@ -369,6 +385,7 @@ def _collage_origins(trace: _Trace, items: list[dict[str, Any]]) -> Origins:
     return origins
 
 
+@one_reading
 def frame_origins(case: Case, paths: list[str]) -> Origins:
     """For each of these files that Inspect cut from a video: the video and the instant.
     A collage composed from one video's frames counts, at its first piece, and at no
@@ -1202,6 +1219,7 @@ def scenes_cited(case: Case, rel: str) -> tuple[str | None, set[str]]:
     return video, cited_drafts(stated_scene(spec))
 
 
+@one_reading
 def video_scenes(
     case: Case,
     video: str,

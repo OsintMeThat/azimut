@@ -19,12 +19,30 @@ writes, folders, the trash journal, the durable job queue.
 from __future__ import annotations
 
 from contextlib import AbstractContextManager
-from typing import TYPE_CHECKING, Any, Collection
+from functools import wraps
+from typing import TYPE_CHECKING, Any, Callable, Collection, Concatenate, ParamSpec, TypeVar
 
 from .repository import EntityStatus
 
 if TYPE_CHECKING:
     from .sqlite_backend import SqliteCase
+
+
+P = ParamSpec("P")
+R = TypeVar("R")
+C = TypeVar("C", bound="CaseStore")
+
+
+def one_reading(read: Callable[Concatenate[C, P], R]) -> Callable[Concatenate[C, P], R]:
+    """A list read off a case, made on one connection however many rows it asks about
+    (`reading`): what a function taking the case first is wrapped in."""
+
+    @wraps(read)
+    def run(case: C, /, *args: P.args, **kwargs: P.kwargs) -> R:
+        with case.reading():
+            return read(case, *args, **kwargs)
+
+    return run
 
 
 class CaseStore:
@@ -366,6 +384,11 @@ class CaseStore:
         """One transaction for every store write made inside it. See
         `sqlite_backend.SqliteCase.batch` for what it costs and when not to."""
         return self._graph().batch()
+
+    def reading(self) -> AbstractContextManager[None]:
+        """One connection for every store read made inside it (`sqlite_backend`): for a
+        list that asks the graph about each of its rows."""
+        return self._graph().reading()
 
     def save_temporal_claim(
         self,

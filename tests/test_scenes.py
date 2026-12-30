@@ -16,8 +16,10 @@ from scenesfixture import (
 )
 
 from azimut import layout
+from azimut.engine import geolocate
 from azimut.engine import scenes as scenes_engine
 from azimut.engine import satellite as satellite_engine
+from azimut.sqlite_backend import SqliteCase
 from azimut.workspace import Case
 
 
@@ -159,6 +161,38 @@ def test_a_proof_built_on_a_frame_joins_its_video_with_nothing_written(client, t
     assert _scenes(client, cid, video)["scenes"][0]["place"] == "Dnipropetrovsk Oblast, Ukraine"
     # reading is reading: the proof on disk is byte for byte what the save wrote
     assert spec_path.read_bytes() == before
+
+
+@needs_ffmpeg
+def test_the_scenes_ask_the_store_as_little_for_nine_frames_as_for_one(client, tmp_path, monkeypatch):
+    # each frame asked for its links and its parent on a connection of its own: a case of a
+    # hundred proofs opened three hundred of them for one list
+    cid = _case(client)
+    video = _video(client, cid, tmp_path)
+    asked = []
+    real = SqliteCase._open
+    monkeypatch.setattr(SqliteCase, "_open", lambda self: asked.append(1) or real(self))
+
+    def opened(read):
+        asked.clear()
+        read()
+        return len(asked)
+
+    def lists():
+        case = Case.open(cid)
+        return [
+            opened(lambda: scenes_engine.read_proofs(case)),
+            opened(lambda: _scenes(client, cid, video)),
+            opened(lambda: geolocate.queue(case, with_proofs=True)),
+        ]
+
+    _proof(client, cid, "Roundabout", _cut(client, cid, video, 0.2))
+    one = lists()
+    for at in range(1, 9):
+        _proof(client, cid, f"Quay {at}", _cut(client, cid, video, 0.2 + at / 10))
+    assert lists() == one
+    assert one[0] <= 2
+    assert len(_scenes(client, cid, video)["scenes"]) == 9
 
 
 @needs_ffmpeg

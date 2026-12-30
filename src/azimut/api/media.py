@@ -90,9 +90,9 @@ def with_thumb_state(case: Case, items: list[dict[str, Any]]) -> list[dict[str, 
     """
     thumb_jobs = {j["key"]: j for j in case.list_jobs(kind=thumbnail_engine.THUMB_KIND)}
     enrich_jobs = {j["key"]: j for j in case.list_jobs(kind=enrich_engine.ENRICH_KIND)}
+    ready = case.on_disk([item["thumbnail"] for item in items if item.get("thumbnail")])
     for item in items:
-        thumb = item.get("thumbnail")
-        if thumb and case.resolve_inside(thumb).exists():
+        if item.get("thumbnail") in ready:
             item["thumb_state"] = "ready"
         else:
             item["thumbnail"] = None

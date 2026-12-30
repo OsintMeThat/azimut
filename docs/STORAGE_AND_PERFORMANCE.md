@@ -598,6 +598,10 @@ them. Each projection requires its own migration and tests.
 - A fresh connection per operation, closed before any rename, so Windows' rules
   for open files and directory replacement are respected. Writes run in one
   `BEGIN IMMEDIATE`..`COMMIT` and roll back on error.
+- A list that asks many small questions reads inside `CaseStore.reading()` (or under
+  `@one_reading`): one connection lent to every read of that thread, no transaction,
+  closed at the end. Opening one costs more than most questions: 167 ms → 15 ms for the
+  scenes of a case with 700 media.
 
 ## Cases saved online
 
@@ -790,12 +794,13 @@ chunks, so no chunk holds it. Asking every *pair* of chunks closed that hole and
 bought a quadratic one — 9 statements at 650 nodes, 400 at 5 000.
 
 `_scope_table` puts the ids in a `TEMP` table keyed on `id`, and the closed set
-becomes a join on that key: **one statement at any size**, binding no ids at all.
-Measured on a 5 000-node star, 133 ms → 28 ms, and linear rather than square; at
-one chunk the two are within a tenth of a millisecond. Temp tables belong to the
-connection and `_connect` opens a fresh one per operation, so a scope cannot leak
-into the next read. `tests/test_repository.py` traces the statements a read runs
-and holds it to one.
+becomes a join on that key: **one statement at any size**, binding no ids at
+all. Measured on a 5 000-node star, 133 ms → 28 ms, and linear rather than
+square; at one chunk the two are within a tenth of a millisecond. Temp tables
+belong to the connection, which `reading()` lends to several reads in a row, so
+the table is emptied before it is filled and a scope cannot leak into the next
+read. `tests/test_repository.py` traces the statements a read runs and holds it
+to one.
 
 ## Thumbnails and background jobs
 

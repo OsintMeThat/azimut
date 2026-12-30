@@ -60,10 +60,9 @@ def _scope_table(conn: sqlite3.Connection, ids: list[str]) -> None:
     the node ceiling was hiding rather than removing.
 
     Handed to SQLite as a table instead, the same question is one statement at any
-    size, and the join uses the primary key. Temp tables belong to the connection, and
-    `_connect` opens a fresh one per operation, so this cannot leak into another read;
-    it is still emptied on the way in, because a helper that is only correct when
-    nobody calls it twice is a trap for the next caller.
+    size, and the join uses the primary key. Temp tables belong to the connection, which
+    `batch()` and `reading()` lend to several reads in a row, so it is emptied on the way
+    in: one read's ids never answer for the next.
     """
     conn.execute(
         f"CREATE TEMP TABLE IF NOT EXISTS {_SCOPE}(id TEXT PRIMARY KEY) WITHOUT ROWID"

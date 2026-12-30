@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import layout
+from ..casestore import one_reading
 from ..workspace import CaseError, _new_id
 from . import inspectwork
 from . import scenes as scenes_engine
@@ -856,6 +857,7 @@ def _drafts(case: Case, path: str) -> list[dict[str, Any]]:
 # -- the queue ------------------------------------------------------------------------
 
 
+@one_reading
 def queue(case: Case, with_proofs: bool = False) -> dict[str, Any]:
     """Every scene still to prove in the case, grouped by its file, the file most
     recently worked on first and each file's scenes in clip order, the whole video

@@ -15,6 +15,7 @@ from jobwait import WAIT, job_result, wait_for_job
 from PIL import Image
 
 from azimut.engine.media import safe_filename
+from azimut.workspace import Case, CaseError
 
 
 def _upload(client, cid, name, data, source_url=None):
@@ -72,6 +73,39 @@ def test_media_list_reports_thumb_state(client):
 
     item = client.get(f"/api/cases/{cid}/media").json()[0]
     assert item["thumb_state"] == "ready"  # image thumbnails render inline
+
+
+def test_media_list_sees_a_thumbnail_that_left_the_disk(client):
+    cid = client.post("/api/cases", json={"name": "Evicted"}).json()["id"]
+    _upload(client, cid, "kept.png", png_bytes())
+    _upload(client, cid, "gone.png", png_bytes(color=(1, 2, 3)))
+    rows = {item["filename"]: item for item in client.get(f"/api/cases/{cid}/media").json()}
+    case = Case.open(cid)
+    case.resolve_inside(rows["gone.png"]["thumbnail"]).unlink()
+
+    rows = {item["filename"]: item for item in client.get(f"/api/cases/{cid}/media").json()}
+    assert rows["kept.png"]["thumb_state"] == "ready"
+    assert rows["gone.png"]["thumbnail"] is None and rows["gone.png"]["thumb_state"] == "none"
+
+
+def test_the_files_on_disk_are_told_by_folder_and_never_outside_the_case(client):
+    cid = client.post("/api/cases", json={"name": "On disk"}).json()["id"]
+    _upload(client, cid, "shot.png", png_bytes())
+    case = Case.open(cid)
+    assert case.on_disk([]) == set()
+    assert case.on_disk(["media/shot.png", "media/other.png", "nowhere/x.png"]) == {"media/shot.png"}
+    # as `exists` says it: the folder itself, and a path written another way
+    assert case.on_disk(["media", "media/../media/shot.png"]) == {"media", "media/../media/shot.png"}
+    with pytest.raises(CaseError):
+        case.on_disk(["../../outside.png"])
+
+
+def test_a_file_its_folder_spells_another_way_is_still_on_disk(client, monkeypatch):
+    # Windows and macOS ignore case, and macOS may give an accent back in two characters
+    cid = client.post("/api/cases", json={"name": "Spelled"}).json()["id"]
+    _upload(client, cid, "shot.png", png_bytes())
+    monkeypatch.setattr("azimut.workspace.os.listdir", lambda folder: ["SHOT.PNG"])
+    assert Case.open(cid).on_disk(["media/shot.png", "media/other.png"]) == {"media/shot.png"}
 
 
 def test_media_list_reports_enrichment_state(client, monkeypatch):

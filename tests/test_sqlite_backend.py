@@ -101,6 +101,63 @@ def test_foreign_keys_forbid_a_dangling_link(tmp_path):
             )
 
 
+def test_a_reading_makes_every_read_on_one_connection(tmp_path, monkeypatch):
+    case = SqliteCase.create(tmp_path / "case.db", name="X")
+    case.add_entity("person", "Ada", attrs={}, by="user")
+    opened = []
+    real = SqliteCase._open
+    monkeypatch.setattr(SqliteCase, "_open", lambda self: opened.append(1) or real(self))
+
+    with case.reading():
+        for _ in range(5):
+            case.list_entities()
+        with case.reading():  # asked again by a function called inside: the same one
+            case.list_links()
+    assert len(opened) == 1
+
+    case.list_entities()
+    assert len(opened) == 2  # and none is kept once it is over
+
+
+def test_a_reading_holds_nothing_and_sees_what_is_written_meanwhile(tmp_path):
+    case = SqliteCase.create(tmp_path / "case.db", name="X")
+    with case.reading():
+        assert case.list_entities() == []
+        case.add_entity("person", "Ada", attrs={}, by="user")
+        other = threading.Thread(target=lambda: case.add_entity("person", "Grace", attrs={}, by="user"))
+        other.start()
+        other.join(timeout=10)
+        assert not other.is_alive()  # another thread writes without waiting for it
+        with case.batch():
+            case.add_entity("person", "Edith", attrs={}, by="user")
+            assert len(case.list_entities()) == 3  # read on the batch, which wrote it
+        assert [one["label"] for one in case.list_entities()] == ["Ada", "Grace", "Edith"]
+
+
+def test_two_reads_of_one_reading_each_answer_for_their_own_ids(tmp_path):
+    case = SqliteCase.create(tmp_path / "case.db", name="X")
+    a, b, c, d = (case.add_entity("person", n, attrs={}, by="user")["id"] for n in "ABCD")
+    first = case.add_link(a, b, "knows", by="user")["id"]
+    second = case.add_link(c, d, "knows", by="user")["id"]
+
+    with case.reading():  # the ids go through one temp table of the lent connection
+        assert [one["id"] for one in case.links_touching([a])] == [first]
+        assert [one["id"] for one in case.links_touching([c])] == [second]
+
+
+def test_a_write_refused_inside_a_reading_leaves_the_reading_usable(tmp_path):
+    case = SqliteCase.create(tmp_path / "case.db", name="X")
+
+    def fail(conn):
+        conn.execute("UPDATE meta SET value = 'Y' WHERE key = 'name'")
+        raise RuntimeError("refused")
+
+    with case.reading():
+        with pytest.raises(RuntimeError):
+            case._write(fail)
+        assert case.list_entities() == []
+
+
 def test_write_rolls_back_on_error(tmp_path):
     store = SqliteCase.create(tmp_path / "case.db", name="Rollback")
     store.add_entity("person", "A", by="user")
