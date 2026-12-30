@@ -12,7 +12,9 @@
   import { timeAgo } from '../lib/analysisViews.js';
   import { caseProposals, progressWords, recentSheets } from '../lib/sheetHome.js';
   import { SHEET_TEMPLATES } from '../lib/sheetTemplates.js';
-  import { caseState } from '../lib/state.svelte.js';
+  import { followCase } from '../lib/caseFollow.svelte.js';
+
+  const follow = followCase(); // held still while the tool it stands in is hidden
 
   let {
     caseId,
@@ -35,7 +37,7 @@
   // both answers. Read only: offering a worklist must not build it.
   $effect(() => {
     const id = caseId;
-    void caseState.rev;
+    void follow.rev;
     if (!id) return;
     let live = true;
     api

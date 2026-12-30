@@ -19,6 +19,7 @@
     toast,
     uiState,
   } from '../lib/state.svelte.js';
+  import { followCase } from '../lib/caseFollow.svelte.js';
   import { workDone } from '../lib/supportAsk.svelte.js';
   import { copyText } from '../lib/clipboard.js';
   import { saveRelation } from '../lib/relations.svelte.js';
@@ -175,6 +176,9 @@
   import { createSentinelState } from './satellite/state/sentinel.svelte.js';
   import { createWaybackState } from './satellite/state/wayback.svelte.js';
   import { createRadarState } from './satellite/state/radar.svelte.js';
+
+  /** The case as this tab follows it: what it lists is read again once it is in front. */
+  const follow = followCase();
 
   const imagery = createImageryState({ api });
   let home = $state(null);
@@ -387,8 +391,8 @@
   });
 
   $effect(() => {
-    const caseId = caseState.current?.id;
-    caseState.rev;
+    const caseId = follow.id;
+    follow.rev;
     return savedWork.load(caseId);
   });
 
@@ -1402,7 +1406,7 @@
   const pointsA = $derived(pointsOn(layers.a));
   const pointsB = $derived(pointsOn(layers.b));
   $effect(() => {
-    if (layerIds.includes('media')) savedWork.loadMedia(caseState.current?.id, caseState.rev);
+    if (layerIds.includes('media')) savedWork.loadMedia(follow.id, follow.rev);
   });
 
   /** The menu's rows: every catalogue layer, as the Map lists them. */
@@ -1469,7 +1473,7 @@
 
   /** The case's own layers in this map's menu, switched on here and nowhere else. */
   const myLayers = addedLayers.scope('compare');
-  $effect(() => addedLayers.load(caseState.current?.id ?? null, caseState.rev));
+  $effect(() => addedLayers.load(follow.id ?? null, follow.rev));
   /** Drawn only while Compare is on screen, a hidden tab holding no copy on the
    *  GPU, and on the sides the switcher names, like the rest of the list. */
   const drawnLayers = $derived(uiState.tool === 'compare' ? myLayers.drawn : []);

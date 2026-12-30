@@ -63,6 +63,7 @@
   import {
     caseState, uiState, toast, reloadCase, templatesState, saveTemplate, loadTemplates,
   } from '../lib/state.svelte.js';
+  import { followCase } from '../lib/caseFollow.svelte.js';
   import { workDone } from '../lib/supportAsk.svelte.js';
   import { createNote, deleteNote, resetCaseNotes } from '../lib/notes.js';
   import {
@@ -136,6 +137,9 @@
   import Modal from '../components/Modal.svelte';
   import FolderSelect from '../components/FolderSelect.svelte';
   import NoCase from '../components/NoCase.svelte';
+
+  /** The case as this tab follows it: what it lists is read again once it is in front. */
+  const follow = followCase();
 
   /** The note on screen: `{ noteId }`, null for the case notes; or null for the home. */
   let opened = $state(null);
@@ -239,7 +243,7 @@
   let referenceRedirects = $state({});
   $effect(() => {
     const id = caseId;
-    caseState.rev;
+    follow.rev;
     if (!id) {
       graphEntities = [];
       return;
@@ -254,7 +258,7 @@
   $effect(() => {
     const id = caseId;
     const text = doc?.text ?? '';
-    caseState.rev;
+    follow.rev;
     const ids = [...new Set([...text.matchAll(/\[\[entity:([A-Za-z0-9_-]+)\|/g)].map((match) => match[1]))];
     if (!id || !ids.length) {
       referenceRedirects = {};
@@ -293,7 +297,7 @@
   }
   // read again on the home and on each note opened, which shows the others as chapters
   $effect(() => {
-    caseState.rev;
+    follow.rev;
     void opened;
     if (caseId) untrack(refreshRows);
   });

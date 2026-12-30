@@ -76,6 +76,7 @@
   import { closeJoin, joined, saves } from './lib/saves.svelte.js';
   import { plateExport } from './lib/plate/exportRun.svelte.js';
   import WorkspaceStopped from './components/WorkspaceStopped.svelte';
+  import ToolHost from './components/ToolHost.svelte';
   import NoteBar from './components/NoteBar.svelte';
   import MoveDialog from './components/MoveDialog.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
@@ -696,7 +697,7 @@
             <!-- a plate exporting while another tool is open stays laid out, unseen: its maps draw the pictures -->
             <div class="tool-host" class:hidden={uiState.tool !== tool.id} class:working={tool.id === 'plate' && plateExport.running}>
               {#if ToolComponent}
-                <ToolComponent />
+                <ToolHost tool={tool.id} component={ToolComponent} />
               {:else if toolErrors[tool.id]}
                 <div class="tool-loading">
                   <p>{toolErrors[tool.id]}</p>

@@ -87,6 +87,7 @@
     toGraphQuery,
   } from '../lib/entityFilter.js';
   import { caseState, reloadCase, toast, uiState } from '../lib/state.svelte.js';
+  import { followCase } from '../lib/caseFollow.svelte.js';
   import {
     entityIcon,
     entityKindLabel,
@@ -168,6 +169,9 @@
   import SnapshotDetails from '../components/SnapshotDetails.svelte';
   import { shortcut } from '../lib/keys.js';
   import { carriesOutsideFiles, leftZone } from '../lib/drag.js';
+
+  /** The case as this tab follows it: what it lists is read again once it is in front. */
+  const follow = followCase();
 
   loadEntityTypes();
   loadRelationTypes();
@@ -2615,8 +2619,8 @@
   /** The question the current drawing answers, so a growth is not read as a new one. */
   let askedFor = null;
   $effect(() => {
-    const cid = caseState.current?.id ?? '';
-    const rev = caseState.rev;
+    const cid = follow.id ?? '';
+    const rev = follow.rev;
     if (cid !== (openedFor ?? '')) startCase(cid || null);
     const key = [
       cid,
@@ -2647,8 +2651,8 @@
   /** Folders and present types change with the same writes as the graph payload. */
   let holdingsFor = null;
   $effect(() => {
-    const cid = caseState.current?.id;
-    const key = cid ? `${cid}|${caseState.rev}` : '';
+    const cid = follow.id;
+    const key = cid ? `${cid}|${follow.rev}` : '';
     if (key === holdingsFor) return;
     holdingsFor = key;
     if (!cid) {
@@ -2684,9 +2688,9 @@
 
   let facetsFor = null;
   $effect(() => {
-    const cid = caseState.current?.id;
-    caseState.rev;
-    const key = `${cid ?? ''}|${searchWantedTypes.join(',')}|${caseState.rev}`;
+    const cid = follow.id;
+    follow.rev;
+    const key = `${cid ?? ''}|${searchWantedTypes.join(',')}|${follow.rev}`;
     if (!cid) {
       facets = [];
       facetsFor = null;
@@ -2704,7 +2708,7 @@
     facetState = 'loading';
     fetchAttrFacets(cid, searchWantedTypes)
       .then((rows) => {
-        if (caseState.current?.id !== cid) return;
+        if (follow.id !== cid) return;
         facets = rows;
         facetState = 'ready';
         if (

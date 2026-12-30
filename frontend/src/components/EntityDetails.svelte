@@ -61,6 +61,9 @@
   import ShownIn from './ShownIn.svelte';
   import { SEEN_TYPES } from '../lib/proofSeen.js';
   import { citeInNote } from '../lib/notes/noteDock.svelte.js';
+  import { followCase } from '../lib/caseFollow.svelte.js';
+
+  const follow = followCase(); // held still while the tool it stands in is hidden
 
   let {
     entityId,
@@ -96,8 +99,8 @@
 
   $effect(() => {
     const id = currentId;
-    const cid = caseState.current?.id;
-    caseState.rev; // refetch after a save / delete / folder move
+    const cid = follow.id;
+    follow.rev; // refetch after a save / delete / folder move
     const mySeq = ++chainSeq;
     if (!id || !cid) {
       chainData = null;
@@ -211,7 +214,7 @@
 
   $effect(() => {
     const e = entity;
-    caseState.rev; // re-resolve preview/metadata after a reload…
+    follow.rev; // re-resolve preview/metadata after a reload…
     if (!e) {
       infoData = null;
       seededId = null;
@@ -367,9 +370,9 @@
 
   $effect(() => {
     const id = currentId;
-    const cid = caseState.current?.id;
+    const cid = follow.id;
     const wanted = tab === 'connections';
-    caseState.rev; // a save can add or drop a panel, and with it a point
+    follow.rev; // a save can add or drop a panel, and with it a point
     const mySeq = ++placeSeq;
     if (!id || !cid || !wanted) {
       placement = null;
@@ -400,9 +403,9 @@
 
   $effect(() => {
     const id = currentId;
-    const cid = caseState.current?.id;
+    const cid = follow.id;
     const wanted = tab === 'connections';
-    caseState.rev;
+    follow.rev;
     const mySeq = ++statedSeq;
     if (!id || !cid || !wanted) {
       stated = null;

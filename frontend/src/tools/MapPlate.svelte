@@ -55,6 +55,7 @@
   import { api } from '../lib/api.js';
   import { createAutosave } from '../lib/autosave.svelte.js';
   import { caseState, deleteTemplate, prefs, reloadCase, saveTemplate, toast, uiState } from '../lib/state.svelte.js';
+  import { followCase } from '../lib/caseFollow.svelte.js';
   import { workDone } from '../lib/supportAsk.svelte.js';
   import { myLogoUrl } from '../lib/myLogo.js';
   import { offerPuts, withdrawNote } from '../lib/noteHere.svelte.js';
@@ -120,8 +121,11 @@
   import { followFullscreen } from '../lib/fullscreen.js';
   import { overlayHoldsKeys } from '../lib/overlayStack.js';
 
+  /** The case as this tab follows it: what it lists is read again once it is in front. */
+  const follow = followCase();
+
   const caseId = $derived(caseState.current?.id ?? null);
-  $effect(() => addedLayers.load(caseId, caseState.rev));
+  $effect(() => addedLayers.load(caseId, follow.rev));
   $effect(() => layerPalette.load(caseId));
   const rows = $derived(addedLayers.rows);
 

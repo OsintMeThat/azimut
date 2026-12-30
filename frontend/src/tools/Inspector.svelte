@@ -3,6 +3,7 @@
   import { api, detailLine } from '../lib/api.js';
   import { fileUrl } from '../lib/fileUrl.js';
   import { caseState, uiState, reloadCase, toast } from '../lib/state.svelte.js';
+  import { sharedMedia } from '../lib/caseLists.js';
   import { workFolder } from '../lib/folders.js';
   import {
     adjustDefaults, buildFrameOps, previewStyle, uid, videoSeed, VIDEO_ADJUST_IDS,
@@ -252,15 +253,17 @@
     }
   }
 
-  async function refresh(id = caseState.current?.id) {
+  /** Read the case's files and works again. `rev` is given when the case moved, so the list is
+   *  asked once with the other tools reading it for the same move. */
+  async function refresh(id = caseState.current?.id, rev = null) {
     if (!id) return;
-    mediaList = await api.get(`/api/cases/${id}/media`);
+    mediaList = rev == null ? await api.get(`/api/cases/${id}/media`) : await sharedMedia(id, rev);
     await refreshWorks(id);
   }
 
   $effect(() => {
     const id = caseState.current?.id;
-    caseState.rev; // a delete, an import or a restore elsewhere
+    const rev = caseState.rev; // a delete, an import or a restore elsewhere
     if (id !== loadedFor) {
       loadedFor = id;
       mediaList = [];
@@ -269,10 +272,10 @@
       autosave.flush().finally(() => {
         if (work.caseId && work.caseId !== caseState.current?.id) closeFile();
       });
-      if (id) refresh(id);
+      if (id) refresh(id, rev);
     } else if (id) {
       // a proof deleted or restored meanwhile hides or gives back the scene it took up
-      refresh(id).then(recheckOpenFile).then(() => {
+      refresh(id, rev).then(recheckOpenFile).then(() => {
         if (uiState.tool === 'inspect' && hasScenes && !opening) loadScenes(openRun);
       });
     }

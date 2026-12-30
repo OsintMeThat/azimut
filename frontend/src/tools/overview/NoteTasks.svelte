@@ -5,10 +5,13 @@
    * (`/notes/{id}/task`); its text opens the note on that line.
    */
   import { api } from '../../lib/api.js';
-  import { caseState, toast } from '../../lib/state.svelte.js';
+  import { toast } from '../../lib/state.svelte.js';
   import { openNotebook } from '../../lib/navigate.js';
   import { adoptSaved, flush, openCopy } from '../../lib/notes/noteDoc.svelte.js';
   import Icon from '../../components/Icon.svelte';
+  import { followCase } from '../../lib/caseFollow.svelte.js';
+
+  const follow = followCase(); // held still while the tool it stands in is hidden
 
   /** `ready`: the case's own lists are read, so this read comes after theirs. */
   let { caseId, compact = false, ready = true } = $props();
@@ -26,7 +29,7 @@
   // a moment later rather than at once: the lists' own read starts in the same turn, and goes first
   $effect(() => {
     const id = caseId;
-    caseState.rev;
+    follow.rev;
     if (!id || !ready) return;
     let live = true;
     queueMicrotask(() => { if (live) load(id); });

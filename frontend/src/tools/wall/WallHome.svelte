@@ -17,6 +17,9 @@
   import { rowReadings } from '../../lib/wall/spec.js';
   import { copyWall } from './people/copyWall.js';
   import StartDrawing from './people/StartDrawing.svelte';
+  import { followCase } from '../../lib/caseFollow.svelte.js';
+
+  const follow = followCase(); // held still while the tool it stands in is hidden
 
   let {
     wall,
@@ -42,7 +45,7 @@
 
   $effect(() => {
     const id = caseId;
-    void caseState.rev;
+    void follow.rev;
     if (!id) return;
     let live = true;
     caseHolds(id).then((answer) => live && (held = answer), () => live && (held = null));

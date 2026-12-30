@@ -348,7 +348,7 @@ describe('what the statements about this entity come to', () => {
   it('reads it on the same terms as the placement beside it', () => {
     // its own request, only once Connections is on screen, re-read after a save
     expect(source).toMatch(/const mySeq = \+\+statedSeq;/);
-    expect(source).toContain('caseState.rev;');
+    expect(source).toContain('follow.rev;');
   });
 
   it('never prints the sum without what it left out', () => {

@@ -36,6 +36,7 @@
   import {
     caseState, uiState, ensureCase, reloadCase, toast, dismissToast, prefs, fmtCoords, prefsReady,
   } from '../lib/state.svelte.js';
+  import { followCase } from '../lib/caseFollow.svelte.js';
   import { copyText } from '../lib/clipboard.js';
   import { sendToGeoProof } from '../lib/toGeoProof.js';
   import { formatHeight } from '../lib/measure.js';
@@ -141,6 +142,9 @@
   import SheetPointsOverlay from './satellite/SheetPointsOverlay.svelte';
   import HorizonEyeOverlay from './satellite/HorizonEyeOverlay.svelte';
   import TemporalMapOverlay from './satellite/TemporalMapOverlay.svelte';
+
+  /** The case as this tab follows it: what it lists is read again once it is in front. */
+  const follow = followCase();
 
   /**
    * This window, as its own address describes it.
@@ -1840,8 +1844,8 @@
   // dialogs open over them, and the two session layers.
   let openFor = null;
   $effect(() => {
-    const id = caseState.current?.id;
-    caseState.rev; // re-fetch when the case is reloaded elsewhere (e.g. sidebar delete)
+    const id = follow.id;
+    follow.rev; // re-fetch when the case is reloaded elsewhere (e.g. sidebar delete)
     if (openFor !== id) {
       openFor = id;
       openLayers(id);
@@ -1868,11 +1872,16 @@
     // Reads what is on disk, once per reload however many maps ask. The only
     // thing that then reaches out is a subscription switched on and asked to be
     // re-read on open.
-    addedLayers.load(id, caseState.rev);
+    addedLayers.load(id, follow.rev);
+    return () => stopSaved?.();
+  });
+  // The layer open for editing is read again at once, this tab in front or not: Compare edits the same one.
+  $effect(() => {
+    const id = follow.id;
+    caseState.rev;
     untrack(() => {
       if (myLayers.editor?.caseId === id) myLayers.refresh().catch((error) => toast(error.message, 'danger'));
     });
-    return () => stopSaved?.();
   });
 
   $effect(() => {
@@ -1916,9 +1925,9 @@
   }
 
   // The media index, read the first time the Media layer or that position is opened.
-  $effect(() => savedWork.loadMode(caseState.current?.id, caseState.rev));
+  $effect(() => savedWork.loadMode(follow.id, follow.rev));
   $effect(() => {
-    if (mediaOn) savedWork.loadMedia(caseState.current?.id, caseState.rev);
+    if (mediaOn) savedWork.loadMedia(follow.id, follow.rev);
   });
 
   // A reloaded media index re-reads the stack being played: a file deleted or
@@ -2402,8 +2411,8 @@
   // A different case: the grids on disk are its own, and whatever was open
   // belonged to the last one.
   $effect(() => {
-    const id = caseState.current?.id;
-    caseState.rev; // re-read after a reload elsewhere
+    const id = follow.id;
+    follow.rev; // re-read after a reload elsewhere
     if (mapReady) grid.forCase(id);
   });
 

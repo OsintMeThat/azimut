@@ -3,6 +3,7 @@
   import { api, detailLine } from '../lib/api.js';
   import { fileUrl } from '../lib/fileUrl.js';
   import { caseState, uiState, reloadCase, toast } from '../lib/state.svelte.js';
+  import { sharedMedia } from '../lib/caseLists.js';
   import { workDone } from '../lib/supportAsk.svelte.js';
   import {
     uid, initialQuad, quadFromCropRect, exportFrame, collageVideo, mediaOrigin, sourceStem, timecode,
@@ -442,15 +443,16 @@
     }
   }
 
-  async function refresh(id = caseState.current?.id) {
+  /** `rev` is given when the case moved: the files are asked once with the other tools (lib/caseLists.js). */
+  async function refresh(id = caseState.current?.id, rev = null) {
     if (!id) return;
-    mediaList = await api.get(`/api/cases/${id}/media`);
+    mediaList = rev == null ? await api.get(`/api/cases/${id}/media`) : await sharedMedia(id, rev);
     await refreshList(id);
   }
 
   $effect(() => {
     const id = caseState.current?.id;
-    caseState.rev;
+    const rev = caseState.rev;
     if (id !== loadedFor) {
       loadedFor = id;
       mediaList = [];
@@ -460,10 +462,10 @@
       });
       if (id) {
         ensureOps();
-        refresh(id);
+        refresh(id, rev);
       }
     } else if (id) {
-      refresh(id).then(recheckOpenDoc);
+      refresh(id, rev).then(recheckOpenDoc);
     }
   });
 

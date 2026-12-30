@@ -1268,9 +1268,9 @@ describe('the drawing is a set you own', () => {
   });
 
   it('rereads when another surface changes the case', () => {
-    expect(source).toContain('const rev = caseState.rev;');
+    expect(source).toContain('const rev = follow.rev;');
     expect(source).toContain('String(rev),');
-    expect(source).toContain('`${cid}|${caseState.rev}`');
+    expect(source).toContain('`${cid}|${follow.rev}`');
   });
 
   it('lets only the latest case read own the canvas', () => {

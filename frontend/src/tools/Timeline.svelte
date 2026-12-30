@@ -10,6 +10,7 @@
   import { buildCatalogQuery } from '../lib/catalog.js';
   import { closeOnOutsidePointer } from '../lib/dismiss.js';
   import { caseState, reloadCase, toast, uiState } from '../lib/state.svelte.js';
+  import { followCase } from '../lib/caseFollow.svelte.js';
   import { entityLabel, entityTypes, loadEntityTypes } from '../lib/entityTypes.svelte.js';
   import { loadRelationTypes, statementType, statementWords } from '../lib/relations.svelte.js';
   import {
@@ -105,6 +106,9 @@
   import ZonePicker from '../components/ZonePicker.svelte';
   import NoCase from '../components/NoCase.svelte';
   import { shortcut } from '../lib/keys.js';
+
+  /** The case as this tab follows it: what it lists is read again once it is in front. */
+  const follow = followCase();
 
   const PAGE = 200;
   loadEntityTypes();
@@ -541,10 +545,10 @@
   const mediaTracks = $derived(trackSpecs.filter((track) => track.categories.includes('media')));
   const workingFilesHeld = $derived(mediaTracks.length > 0 && mediaTracks.every(holdsBackWorkingFiles));
   $effect(() => {
-    const caseId = caseState.current?.id;
+    const caseId = follow.id;
     const empty = !extent?.from && !loading;
     const open = mediaTracks.length > 0 && !workingFilesHeld;
-    void caseState.rev;
+    void follow.rev;
     if (!caseId || !empty || open || snapshotReading) {
       fileDates = 0;
       return;
@@ -1010,8 +1014,8 @@
   });
 
   $effect(() => {
-    const caseId = caseState.current?.id;
-    caseState.rev;
+    const caseId = follow.id;
+    follow.rev;
     const chosen = activeCategories.join(',');
     const scoped = entityFilter?.id ?? '';
     const first = from;
@@ -1042,8 +1046,8 @@
   });
 
   $effect(() => {
-    const caseId = caseState.current?.id;
-    caseState.rev;
+    const caseId = follow.id;
+    follow.rev;
     const chosen = activeCategories.join(',');
     const scoped = entityFilter?.id ?? '';
     if (!caseId || !chosen || snapshotReading) return;
@@ -1205,9 +1209,9 @@
   });
 
   $effect(() => {
-    const caseId = caseState.current?.id;
+    const caseId = follow.id;
     const ownerId = selected?.owner_id;
-    caseState.rev;
+    follow.rev;
     if (!caseId || !ownerId || snapshotReading) {
       inspectorChain = null;
       inspectorLoading = false;

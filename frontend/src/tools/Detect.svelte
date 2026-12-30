@@ -18,6 +18,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { api } from '../lib/api.js';
   import { caseState, dismissToast, fmtCoords, prefs, prefsReady, reloadCase, toast, uiState } from '../lib/state.svelte.js';
+  import { followCase } from '../lib/caseFollow.svelte.js';
   import { assignFolder } from '../lib/filing.js';
   import { createFireKey } from '../lib/map/fireKey.svelte.js';
   import { createLayerSet } from '../lib/map/layerSet.svelte.js';
@@ -69,6 +70,9 @@
   import RuleProbe from './detect/RuleProbe.svelte';
   import SecondPass from './detect/SecondPass.svelte';
   import './mapdock.css';
+
+  /** The case as this tab follows it: what it lists is read again once it is in front. */
+  const follow = followCase();
 
   const SENTINEL = 'sentinel2';
   const imagery = createImageryState({ api });
@@ -135,9 +139,12 @@
   // The case's saved places and placed footage, as the other maps draw them. Off at
   // first: Detect opens on its own findings.
   const savedWork = createSavedState({ api, notify: toast, assignFolder, reloadCase });
-  $effect(() => savedWork.load(caseState.current?.id ?? null));
   $effect(() => {
-    if (mapLayers.has('media')) savedWork.loadMedia(caseState.current?.id, caseState.rev);
+    follow.rev;
+    return savedWork.load(follow.id ?? null);
+  });
+  $effect(() => {
+    if (mapLayers.has('media')) savedWork.loadMedia(follow.id, follow.rev);
   });
   const savedItems = $derived(casePoints(savedWork, { places: mapLayers.has('places'), media: mapLayers.has('media') }));
   const myLayers = addedLayers.scope('detect');
@@ -148,7 +155,7 @@
   $effect(() => () => fireKey.destroy());
   // a snapshot filed from these findings ("Add to the SAT layers") reaches this
   // menu with the reload that follows it
-  $effect(() => addedLayers.load(caseState.current?.id ?? null, caseState.rev));
+  $effect(() => addedLayers.load(follow.id ?? null, follow.rev));
   const layerRows = $derived([
     ...mapLayers.rows(casePointRows(savedWork, { places: mapLayers.has('places') })),
     // Detect's own, under the case's: what its runs found, and where it watches

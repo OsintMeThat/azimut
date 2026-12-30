@@ -11,6 +11,9 @@
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
   import SearchInput from './SearchInput.svelte';
+  import { followCase } from '../lib/caseFollow.svelte.js';
+
+  const follow = followCase(); // held still while the tool it stands in is hidden
 
   let { entity } = $props();
 
@@ -56,9 +59,9 @@
   }
 
   $effect(() => {
-    const caseId = caseState.current?.id;
+    const caseId = follow.id;
     const entityId = entity?.id;
-    caseState.rev;
+    follow.rev;
     const seq = ++loadSeq;
     if (!caseId || !entityId) {
       adopt([]);

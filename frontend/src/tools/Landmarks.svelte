@@ -39,6 +39,10 @@
   import { touchesNothing } from '../lib/deleteImpact.js';
   import { RESTORABLE } from '../lib/trash.js';
   import { applyPrefs, caseState, prefs, reloadCase, toast, uiState } from '../lib/state.svelte.js';
+  import { followCase } from '../lib/caseFollow.svelte.js';
+
+  /** The case as this tab follows it: what it lists is read again once it is in front. */
+  const follow = followCase();
 
   let {
     /** The search's state, made here unless a test hands one in. */
@@ -54,7 +58,7 @@
   let shownCase;
   $effect(() => {
     const id = caseId;
-    caseState.rev;
+    follow.rev;
     untrack(() => {
       if (shownCase !== undefined && shownCase !== id) lm.clear();
       shownCase = id;

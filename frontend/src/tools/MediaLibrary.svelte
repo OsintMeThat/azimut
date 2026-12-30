@@ -10,6 +10,7 @@
   import { createPagedList } from '../lib/pagedList.svelte.js';
   import { pollWhile } from '../lib/poll.js';
   import { caseState, uiState, ensureCase, reloadCase, toast } from '../lib/state.svelte.js';
+  import { followCase } from '../lib/caseFollow.svelte.js';
   import {
     hasMediaForFilters,
     isMadeHere,
@@ -46,6 +47,9 @@
   import ExportFolderPicker from '../components/ExportFolderPicker.svelte';
   import { destinationLabel, readDestinations } from '../lib/exportDest.js';
 
+  /** The case as this tab follows it: what it lists is read again once it is in front. */
+  const follow = followCase();
+
   const KIND_ICONS = { image: 'image', satellite: 'satellite', video: 'video', audio: 'audio', file: 'file' };
   /** The Open in… rows the pictured guide frames on their own (lib/guide.js). */
   const OPEN_IN_GUIDES = { inspect: 'media.open-inspect', reverse: 'media.open-reverse' };
@@ -58,7 +62,7 @@
   const pl = createPagedList({
     fetchPage: ({ query, cursor }) =>
       api.get(
-        buildMediaQuery(caseState.current?.id, {
+        buildMediaQuery(follow.id, {
           q: query,
           category: catFilter,
           folder: folderFilter,
@@ -426,8 +430,8 @@
   );
 
   $effect(() => {
-    const id = caseState.current?.id;
-    caseState.rev; // also refetch when the case is reloaded elsewhere (e.g. sidebar edit)
+    const id = follow.id;
+    follow.rev; // also refetch when the case is reloaded elsewhere (e.g. sidebar edit)
     if (id !== loadedFor) {
       loadedFor = id;
       pl.clear(); // drop the old case's page before the new one loads

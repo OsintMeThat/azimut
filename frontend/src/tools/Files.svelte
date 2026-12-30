@@ -8,10 +8,11 @@
    * The tree and the filing routing are the sidebar's own (lib/folderTree.js,
    * lib/filing.js); the selection math is pure and unit-tested (lib/gridSelect.js).
    */
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { api } from '../lib/api.js';
   import { fileUrl } from '../lib/fileUrl.js';
   import { caseState, reloadCase, toast, uiState } from '../lib/state.svelte.js';
+  import { followCase } from '../lib/caseFollow.svelte.js';
   import {
     buildTree,
     subtreeCount,
@@ -80,6 +81,9 @@
   import SourceDialog from '../components/SourceDialog.svelte';
   import NoCase from '../components/NoCase.svelte';
 
+  /** The case as this tab follows it: what it lists is read again once it is in front. */
+  const follow = followCase();
+
   const TYPE_ICON = {
     media: 'image', capture: 'satellite', note: 'note', proof: 'proof',
     post: 'post', place: 'pin', 'inspect-session': 'inspect', collage: 'grid', 'compare-session': 'compare',
@@ -97,7 +101,7 @@
   const pl = createPagedList({
     fetchPage: ({ query: serverQuery, cursor }) =>
       api.get(
-        buildCatalogQuery(caseState.current?.id, {
+        buildCatalogQuery(follow.id, {
           status: 'confirmed',
           query: serverQuery,
           folder: serverQuery && cwd ? cwd : undefined,
@@ -115,8 +119,8 @@
   let trashRun = 0;
   let loadedFor = null; // non-reactive: only the load effect reads/writes it
   $effect(() => {
-    const id = caseState.current?.id;
-    caseState.rev;
+    const id = follow.id;
+    follow.rev;
     if (!id) {
       pl.clear();
       summary = null;
@@ -175,7 +179,7 @@
   const fl = createPagedList({
     fetchPage: ({ query: serverQuery, cursor }) =>
       api.get(
-        buildCatalogQuery(caseState.current?.id, {
+        buildCatalogQuery(follow.id, {
           status: 'confirmed',
           query: serverQuery,
           types: typeFilter ? [typeFilter] : null,
@@ -190,9 +194,9 @@
   });
   let filteredKey = null; // non-reactive: only the effect below reads/writes it
   $effect(() => {
-    const id = caseState.current?.id;
+    const id = follow.id;
     const key = filtering && id
-      ? [id, typeFilter, unlinkedOnly, cwd, showUnfiled, caseState.rev].join('|')
+      ? [id, typeFilter, unlinkedOnly, cwd, showUnfiled, follow.rev].join('|')
       : null;
     if (key === filteredKey) return;
     filteredKey = key;
@@ -320,8 +324,8 @@
   // SQLite media index, so opening Files never scans every media sidecar.
   let pathInfo = $state(new Map());
   $effect(() => {
-    const id = caseState.current?.id;
-    caseState.rev;
+    const id = follow.id;
+    follow.rev;
     const rows = completeFolderEntities ?? confirmed;
     const paths = rows
       .filter((entity) => entity.type === 'media' || entity.type === 'capture')
@@ -1111,9 +1115,9 @@
   // every view. List view also sorts a search, so it fetches every descendant
   // folder then, or the whole case at the root; the grids search through `pl`.
   $effect(() => {
-    const id = caseState.current?.id;
-    const folders = caseState.current?.folders ?? [];
-    caseState.rev;
+    const id = follow.id;
+    follow.rev; // the folders change with it
+    const folders = untrack(() => caseState.current?.folders ?? []);
     const needsCompleteList = !filtering && (
       searching ? view === 'list' : Boolean(cwd) || showUnfiled
     );

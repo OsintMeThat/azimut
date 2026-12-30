@@ -4,6 +4,7 @@
   import { fileUrl } from '../lib/fileUrl.js';
   import { fetchAllEntities, lookupEntity, fetchDerivation } from '../lib/catalog.js';
   import { caseState, uiState, toast, reloadCase, prefs, updatesState } from '../lib/state.svelte.js';
+  import { sharedMedia } from '../lib/caseLists.js';
   import { copyText } from '../lib/clipboard.js';
   import { templatesState, postDraftState } from '../lib/state.svelte.js';
   import { holdsUnsaved, onBackForward, settlePlace } from '../lib/backButton.js';
@@ -354,8 +355,7 @@
   // and the rows themselves, for the picture a post card shows (their thumbnails)
   let mediaByPath = $state(new Map());
   $effect(() => {
-    const id = caseState.current?.id;
-    caseState.rev;
+    const id = caseState.current?.id, rev = caseState.rev;
     if (!id) {
       kindByPath = new Map();
       titleByPath = new Map();
@@ -363,8 +363,7 @@
       return;
     }
     let live = true;
-    api
-      .get(`/api/cases/${id}/media`)
+    sharedMedia(id, rev)
       .then((items) => {
         if (!live) return;
         kindByPath = new Map(items.map((it) => [it.path, it.kind]));

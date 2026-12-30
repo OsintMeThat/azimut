@@ -109,7 +109,7 @@ describe('bounded loading', () => {
 
   it('drops the previous case before loading the next', () => {
     expect(source).toContain('pl.clear()');
-    expect(source).toContain("if (caseState.current?.id === id) summary = s;");
+    expect(source).toContain("if (follow.id === id) summary = s;");
   });
 
   it('re-establishes the baseline when the question changes', () => {
@@ -439,7 +439,7 @@ describe('adding the statements up', () => {
     // The totals answer the question on screen, period included: a sum over a wider
     // window than the table is showing would be a different question.
     expect(source).toMatch(
-      /buildTallyQuery\(caseState\.current\.id, \{\s*\.\.\.toQuery\(filter, \{ types: wantedTypes \}\),\s*\.\.\.analysisPeriodQuery\(analysisSearch\.period\),\s*\}\)/
+      /buildTallyQuery\(follow\.id, \{\s*\.\.\.toQuery\(filter, \{ types: wantedTypes \}\),\s*\.\.\.analysisPeriodQuery\(analysisSearch\.period\),\s*\}\)/
     );
   });
 
@@ -464,13 +464,13 @@ describe('adding the statements up', () => {
   it('re-reads after a write, since a relation is what changes a total', () => {
     // stating one while the total is on screen used to need the page reloaded before
     // it appeared; the row list and the panel's own total both read this already
-    expect(source).toMatch(/caseState\.rev;\s*const url = buildTallyQuery/);
+    expect(source).toMatch(/follow\.rev;\s*const url = buildTallyQuery/);
   });
 
   it('asks only while it is on screen, and not once per keystroke', () => {
     // a sum has no in-memory half to fall back on the way the row list does, so the
     // whole question is debounced rather than the text term alone
-    expect(source).toContain('if (!totalling || snapshotReading || !caseState.current?.id) return;');
+    expect(source).toContain('if (!totalling || snapshotReading || !follow.id) return;');
     expect(source).toContain('const TALLY_DELAY = 250;');
     expect(source).toMatch(/setTimeout\(\(\) => \{\s*tallying = true;/);
     expect(source).toContain('clearTimeout(timer);');

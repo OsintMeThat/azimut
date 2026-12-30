@@ -76,6 +76,7 @@
   import { fanOf } from '../../lib/horizon/find.js';
   import { api } from '../../lib/api.js';
   import { caseState, fmtCoords, prefs, reloadCase, toast, uiState } from '../../lib/state.svelte.js';
+  import { followCase } from '../../lib/caseFollow.svelte.js';
   import {
     aboveAgainst,
     aboveCellLine,
@@ -124,6 +125,9 @@
   import PersonalLayerPanel from '../satellite/PersonalLayerPanel.svelte';
   import TurnGuide from '../../components/TurnGuide.svelte';
   import Icon from '../../components/Icon.svelte';
+
+  /** The case as this tab follows it: what it lists is read again once it is in front. */
+  const follow = followCase();
 
   let {
     /** The area searched, its corners `{ lat, lon }` (`[lat, lon]` pairs are read too); fewer than three is none yet. */
@@ -341,9 +345,12 @@
 
   // the case's places and placed photos and videos, as the other maps draw them
   const savedWork = createSavedState({ api, notify: toast, assignFolder, reloadCase });
-  $effect(() => savedWork.load(caseState.current?.id ?? null));
   $effect(() => {
-    if (mapLayers.has('media')) savedWork.loadMedia(caseState.current?.id, caseState.rev);
+    follow.rev;
+    return savedWork.load(follow.id ?? null);
+  });
+  $effect(() => {
+    if (mapLayers.has('media')) savedWork.loadMedia(follow.id, follow.rev);
   });
   const savedItems = $derived(casePoints(savedWork, { places: mapLayers.has('places'), media: mapLayers.has('media') }));
   // the catalogue's rows, then Landmarks' own: the roads seen from space in the area loaded
@@ -351,7 +358,7 @@
 
   /** The case's own layers, drawn on this map only while Landmarks is on screen. */
   const myLayers = addedLayers.scope('landmarks');
-  $effect(() => addedLayers.load(caseState.current?.id ?? null, caseState.rev));
+  $effect(() => addedLayers.load(follow.id ?? null, follow.rev));
 
   /** A saved place or file picked on the map: the map goes to it. */
   function flyToSaved(row) {

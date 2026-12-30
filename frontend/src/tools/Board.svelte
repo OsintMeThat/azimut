@@ -41,6 +41,7 @@
     normalizeAnalysisPeriod,
   } from '../lib/analysisPeriod.js';
   import { caseState, reloadCase, toast, uiState } from '../lib/state.svelte.js';
+  import { followCase } from '../lib/caseFollow.svelte.js';
   import { buildCatalogQuery, buildTallyQuery, fetchAttrFacets } from '../lib/catalog.js';
   import {
     confidenceLine,
@@ -113,6 +114,9 @@
     waitingOf,
   } from '../lib/boardGroups.js';
   import { carriesOutsideFiles, leftZone } from '../lib/drag.js';
+
+  /** The case as this tab follows it: what it lists is read again once it is in front. */
+  const follow = followCase();
 
   const PAGE = 100;
   /** A group's page: enough to read a group at a glance, small enough that the next
@@ -203,7 +207,7 @@
   const pl = createPagedList({
     fetchPage: ({ query: q, cursor }) =>
       api.get(
-        buildCatalogQuery(caseState.current.id, {
+        buildCatalogQuery(follow.id, {
           cursor,
           limit: PAGE,
           ...toQuery({ ...filter, q }, { types: wantedTypes }),
@@ -330,7 +334,7 @@
       createPagedList({
         fetchPage: ({ cursor }) =>
           api.get(
-            buildCatalogQuery(caseState.current.id, {
+            buildCatalogQuery(follow.id, {
               cursor,
               limit: GROUP_PAGE,
               ...toQuery(filter, { types: groupTypes[group.id] }),
@@ -371,12 +375,12 @@
   let countedQ = '';
   let countSeq = 0;
   $effect(() => {
-    const id = caseState.current?.id;
+    const id = follow.id;
     if (!id || !grouped) return;
     const period = catalogViews.snapshotId ? null : analysisPeriodQuery(analysisSearch.period);
     const query = toQuery(filter, { types: wantedTypes });
     const ask = JSON.stringify([
-      id, caseState.rev, query, period, shape.sort, catalogViews.snapshotId,
+      id, follow.rev, query, period, shape.sort, catalogViews.snapshotId,
     ]);
     if (ask === countedAsk) return;
     const typing = countedAsk !== '' && filter.q !== countedQ;
@@ -394,7 +398,7 @@
             view: catalogViews.snapshotId || undefined,
           })
         );
-        if (mine !== countSeq || caseState.current?.id !== id) return;
+        if (mine !== countSeq || follow.id !== id) return;
         byType = page.by_type ?? {};
         for (const group of BOARD_GROUPS) {
           if (counts[group.id] && isOpen(group)) loadGroup(group.id);
@@ -438,8 +442,8 @@
   let eventsRev = -1;
   let eventsCase = null;
   $effect(() => {
-    const id = caseState.current?.id;
-    const rev = caseState.rev;
+    const id = follow.id;
+    const rev = follow.rev;
     const frozen = Boolean(catalogViews.snapshotId);
     const ids = shownGroups
       .filter((entry) => entry.open && entry.group.kind === 'subject')
@@ -456,7 +460,7 @@
     eventsCase = id;
     fetchEventRows(id, missing)
       .then((body) => {
-        if (caseState.current?.id !== id || caseState.rev !== rev) return;
+        if (follow.id !== id || follow.rev !== rev) return;
         events = { ...(fresh ? {} : events), ...(body?.rows ?? {}) };
       })
       .catch(() => {});
@@ -675,13 +679,13 @@
    */
   const TALLY_DELAY = 250; // the paged list's own, for the same box
   $effect(() => {
-    if (!totalling || snapshotReading || !caseState.current?.id) return;
+    if (!totalling || snapshotReading || !follow.id) return;
     // A statement stated, counted or related changes what the case comes to, and the
     // total is the one reading where that is the whole point. Read like the row list
     // beside it and like the panel's own total, or a relation added while this is on
     // screen would need the page reloaded to appear in it.
-    caseState.rev;
-    const url = buildTallyQuery(caseState.current.id, {
+    follow.rev;
+    const url = buildTallyQuery(follow.id, {
       ...toQuery(filter, { types: wantedTypes }),
       ...analysisPeriodQuery(analysisSearch.period),
     });
@@ -874,8 +878,8 @@
 
   let loadedFor = null;
   $effect(() => {
-    const id = caseState.current?.id;
-    caseState.rev; // a save, a delete or a relation stated in the panel
+    const id = follow.id;
+    follow.rev; // a save, a delete or a relation stated in the panel
     if (!id) {
       pl.clear();
       summary = null;
@@ -902,7 +906,7 @@
     api
       .get(`/api/cases/${id}/catalog/summary`)
       .then((s) => {
-        if (caseState.current?.id === id) summary = s;
+        if (follow.id === id) summary = s;
       })
       .catch(() => {});
   });
@@ -969,9 +973,9 @@
   let fieldsWanted = $state(false);
   let facetsFor = null;
   $effect(() => {
-    const id = caseState.current?.id;
-    caseState.rev; // a save can add the first entity carrying a field
-    const key = `${id ?? ''}|${wantedTypes.join(',')}|${caseState.rev}`;
+    const id = follow.id;
+    follow.rev; // a save can add the first entity carrying a field
+    const key = `${id ?? ''}|${wantedTypes.join(',')}|${follow.rev}`;
     if (!id) {
       facets = [];
       facetsFor = null;
@@ -989,7 +993,7 @@
     facetState = 'loading';
     fetchAttrFacets(id, wantedTypes)
       .then((rows) => {
-        if (caseState.current?.id !== id) return;
+        if (follow.id !== id) return;
         facets = rows;
         facetState = 'ready';
         if (filter.attrKey && !rows.some((row) => row.key === filter.attrKey && row.values.length)) {

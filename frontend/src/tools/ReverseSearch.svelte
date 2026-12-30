@@ -17,9 +17,10 @@
   // image via a same-origin canvas — nothing leaves the machine until an
   // engine tab is opened by the analyst.
   import { untrack } from 'svelte';
-  import { api } from '../lib/api.js';
   import { fileUrl } from '../lib/fileUrl.js';
   import { caseState, prefs, uiState, toast } from '../lib/state.svelte.js';
+  import { sharedMedia } from '../lib/caseLists.js';
+  import { followCase } from '../lib/caseFollow.svelte.js';
   import { extensionVersion } from '../lib/extBridge.js';
   import { UPLOAD_PAGES } from '../lib/reverseSearch.js';
   import { filledEngines, pressEngine } from '../lib/reverseHandoff.js';
@@ -28,6 +29,9 @@
   import BackButton from '../components/BackButton.svelte';
   import SourcePicker from '../components/SourcePicker.svelte';
   import { shortcut } from '../lib/keys.js';
+
+  /** The case as this tab follows it: its list is read again once it is in front. */
+  const follow = followCase();
 
   const PASTE = UPLOAD_PAGES.filter((e) => e.paste);
   const DRAG = UPLOAD_PAGES.filter((e) => !e.paste);
@@ -77,9 +81,9 @@
   const dragLeft = $derived(DRAG.filter((e) => !filled.includes(e)));
 
   // -- picker -----------------------------------------------------------------
-  async function refresh(id) {
+  async function refresh(id, rev) {
     try {
-      const list = await api.get(`/api/cases/${id}/media`);
+      const list = await sharedMedia(id, rev);
       if (id !== caseState.current?.id) return;
       mediaList = list;
       mediaFor = id;
@@ -93,8 +97,7 @@
   // its handoff does, and before the page redraws, since its address names that
   // case. The handoff below runs after, so it may then show the one it was given.
   $effect.pre(() => {
-    const id = caseState.current?.id;
-    caseState.rev;
+    const id = follow.id, rev = follow.rev;
     if (id !== loadedFor) {
       if (loadedFor) untrack(discard);
       loadedFor = id;
@@ -102,7 +105,7 @@
       mediaFor = null;
       pickerOpen = false;
     }
-    if (id) refresh(id);
+    if (id) refresh(id, rev);
   });
 
   /** Put a picture in front of the engines. */

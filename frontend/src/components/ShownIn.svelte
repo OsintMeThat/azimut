@@ -1,14 +1,16 @@
 <script>
   /** The proofs a person, a unit or a vehicle is seen in, the last first; each opens in Geo Proof. */
   import { api } from '../lib/api.js';
-  import { caseState } from '../lib/state.svelte.js';
   import ProofList from '../tools/wall/card/ProofList.svelte';
+  import { followCase } from '../lib/caseFollow.svelte.js';
+
+  const follow = followCase(); // held still while the tool it stands in is hidden
 
   let { caseId, entityId } = $props();
 
   let proofs = $state.raw([]);
   $effect(() => {
-    void caseState.rev;
+    void follow.rev;
     let live = true;
     api.get(`/api/cases/${encodeURIComponent(caseId)}/entities/${encodeURIComponent(entityId)}/proofs`)
       .then((found) => { if (live) proofs = found; }).catch(() => { if (live) proofs = []; });

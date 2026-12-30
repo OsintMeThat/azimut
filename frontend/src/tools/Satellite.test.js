@@ -75,8 +75,9 @@ describe('Satellite saved work', () => {
     // analyst added, shared by every map and read once per reload.
     expect(source).toContain('const stopSaved = savedWork.load(id);');
     expect(source).toContain('stopSaved?.()');
-    expect(source).toContain('addedLayers.load(id, caseState.rev);');
-    expect(source).toContain('savedWork.loadMode(caseState.current?.id, caseState.rev)');
+    // followed through `followCase`, so a Map behind another tool reads nothing
+    expect(source).toContain('addedLayers.load(id, follow.rev);');
+    expect(source).toContain('savedWork.loadMode(follow.id, follow.rev)');
   });
 
   it('closes over this case for every row action', () => {
@@ -543,7 +544,7 @@ describe('the case’s two layers on the map, Places and Media', () => {
   });
 
   it('reads the media index once the Media layer is on, not before', () => {
-    expect(source).toContain('if (mediaOn) savedWork.loadMedia(caseState.current?.id, caseState.rev);');
+    expect(source).toContain('if (mediaOn) savedWork.loadMedia(follow.id, follow.rev);');
   });
 
   it('brings the places back on when one is saved, so it is seen', () => {

@@ -12,7 +12,6 @@
    * One read per entity shown (`/catalog/events`), refreshed with the case.
    */
   import { tick } from 'svelte';
-  import { caseState } from '../lib/state.svelte.js';
   import { openInTimeline } from '../lib/navigate.js';
   import { fetchEventRows } from '../lib/catalog.js';
   import { entityFamily, entityLabel } from '../lib/entityTypes.svelte.js';
@@ -22,6 +21,9 @@
   import EntryLine, { claimSeat } from './EntryLine.svelte';
   import Icon from './Icon.svelte';
   import Sparkline from './Sparkline.svelte';
+  import { followCase } from '../lib/caseFollow.svelte.js';
+
+  const follow = followCase(); // held still while the tool it stands in is hidden
 
   let { caseId, entity, onclose } = $props();
 
@@ -52,7 +54,7 @@
 
   $effect(() => {
     const id = entity?.id;
-    caseState.rev; // an event added, moved or deleted changes every number here
+    follow.rev; // an event added, moved or deleted changes every number here
     const mine = ++seq;
     if (!id || !caseId || isClaim) {
       events = null;

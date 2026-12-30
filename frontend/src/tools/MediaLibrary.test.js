@@ -185,7 +185,7 @@ describe('Media Library names', () => {
 describe('Media Library bounded loading', () => {
   it('browses via the bounded /media/page endpoint, not the unbounded list', () => {
     expect(source).toContain('createPagedList');
-    expect(source).toContain('buildMediaQuery(caseState.current?.id');
+    expect(source).toContain('buildMediaQuery(follow.id');
     // the browse view must not fetch the whole media list on mount
     expect(source).not.toMatch(/api\.get\(`\/api\/cases\/\$\{[^}]+\}\/media`\)/);
     expect(source).toContain('category: catFilter');
@@ -208,7 +208,7 @@ describe('Media Library bounded loading', () => {
     // brokenThumbs. Those flags must not survive into the next case or they hide
     // that case's ready thumbnails until a page reload.
     const effect = source.slice(
-      source.indexOf('const id = caseState.current?.id;'),
+      source.indexOf('const id = follow.id;'),
       source.indexOf('if (id) pl.reload();')
     );
     expect(effect).toContain('pl.clear()');

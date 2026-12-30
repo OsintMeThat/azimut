@@ -64,10 +64,13 @@
   import {
     abandonedScenes, firstScenes, isPicture, openScenes, queueColor, queueMark, queueName, queueTime, sceneCount, withProofs,
   } from '../../lib/sceneQueue.js';
-  import { caseState, toast, uiState } from '../../lib/state.svelte.js';
+  import { toast, uiState } from '../../lib/state.svelte.js';
   import Icon from '../../components/Icon.svelte';
   import SceneCounts from '../../components/SceneCounts.svelte';
   import { fromLine } from '../../lib/osaImport.js';
+  import { followCase } from '../../lib/caseFollow.svelte.js';
+
+  const follow = followCase(); // held still while the tool it stands in is hidden
 
   let { caseId } = $props();
 
@@ -110,7 +113,7 @@
   onDestroy(holdSceneQueue());
   $effect(() => {
     const id = caseId;
-    void caseState.rev;
+    void follow.rev;
     if (!id) return;
     untrack(() => reread(id, false));
   });

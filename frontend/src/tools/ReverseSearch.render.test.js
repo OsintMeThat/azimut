@@ -42,7 +42,7 @@ async function land(media = MEDIA) {
   get.mockResolvedValue(media);
   open();
   await vi.waitFor(() => expect(get).toHaveBeenCalledWith('/api/cases/case-a/media'));
-  await Promise.resolve();
+  await new Promise((resolve) => setTimeout(resolve)); // the list is handed out a few steps later
   flushSync();
 }
 

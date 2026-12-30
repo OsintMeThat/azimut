@@ -44,6 +44,7 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { api } from '../lib/api.js';
   import { appInfo, caseState, ensureCase, fmtCoords, prefs, prefsReady, reloadCase, toast, uiState } from '../lib/state.svelte.js';
+  import { followCase } from '../lib/caseFollow.svelte.js';
   import { workDone } from '../lib/supportAsk.svelte.js';
   import { offerPuts, withdrawNote } from '../lib/noteHere.svelte.js';
   import { NOTE_AREA_HINT, areaKey, areaOffer } from './horizon/horizonNote.js';
@@ -153,6 +154,9 @@
   import CopernicusNeeded from '../components/CopernicusNeeded.svelte';
   import Find from './horizon/Find.svelte';
   import { carriesOutsideFiles } from '../lib/drag.js';
+
+  /** The case as this tab follows it: what it lists is read again once it is in front. */
+  const follow = followCase();
 
   const view = createHorizonState({ api });
   // buildings round the eye: nothing is asked of the app until their row is on
@@ -391,8 +395,8 @@
   /** The case's views, read when a case opens or its work moves; the one open is let go with its case. */
   let viewsCase = null;
   $effect(() => {
-    const caseId = caseState.current?.id ?? null;
-    void caseState.rev;
+    const caseId = follow.id ?? null;
+    void follow.rev;
     untrack(() => {
       if (viewsCase !== null && caseId !== viewsCase) views.fresh();
       viewsCase = caseId;
@@ -988,13 +992,16 @@
   let layersFolded = $state({});
   /** The case's own layers, drawn on this small map only while Horizon is on screen. */
   const myLayers = addedLayers.scope('horizon');
-  $effect(() => addedLayers.load(caseState.current?.id ?? null, caseState.rev));
+  $effect(() => addedLayers.load(follow.id ?? null, follow.rev));
 
   // the case's places and placed photos and videos, its two layers, read as Satellite reads them
   const savedWork = createSavedState({ api, notify: toast, assignFolder, reloadCase });
-  $effect(() => savedWork.load(caseState.current?.id ?? null));
   $effect(() => {
-    if (mapLayers.has('media')) savedWork.loadMedia(caseState.current?.id, caseState.rev);
+    follow.rev;
+    return savedWork.load(follow.id ?? null);
+  });
+  $effect(() => {
+    if (mapLayers.has('media')) savedWork.loadMedia(follow.id, follow.rev);
   });
   const savedItems = $derived(casePoints(savedWork, { places: mapLayers.has('places'), media: mapLayers.has('media') }));
 
